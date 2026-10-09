@@ -1,0 +1,119 @@
+package ai.aeris.api;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.core.Authentication;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
+import static ai.aeris.api.ApiErrors.*;
+
+/**
+ * The grounded assistant. Every persona (clinician, patient, admin) gets:
+ * a hard-scoped context packet built from authorized records, a versioned
+ * system prompt that forbids invention, a citations contract, persisted
+ * messages, and an honest no-answer path. Prompts are behavior guidance —
+ * authorization already happened before any packet was built.
+ */
+@RestController
+@RequestMapping("/api/v1")
+public class AssistantController {
+  static final String PROMPT_VERSION = "persona-v1";
+  private final CareRepository care;
+  private final GroundedContext grounded;
+  private final LlmService llm;
+  AssistantController(CareRepository care,GroundedContext grounded,LlmService llm) { this.care = care; this.grounded = grounded; this.llm = llm; }
+
+  record AskInput(@NotBlank @Size(min=4,max=800) String message,Long encounterId) {}
+
+  @PostMapping("/doctor/me/assistant") @Transactional
+  Map<String,Object> doctorAsk(@Valid @RequestBody AskInput input,Authentication auth) {
+    long doctor = care.actor(auth);
+    if (input.encounterId()!=null) care.assignedEncounter(input.encounterId(),doctor);
+    Map<String,Object> packet = grounded.doctorPacket(doctor,input.encounterId());
+    Map<String,Object> clinician = care.one("select display_name from app_user where id=?",doctor);
+    String system = "You are Aeris, the grounded decision-support assistant inside a respiratory triage research prototype, speaking with Dr. "
+      + clinician.get("display_name") + ". "
+      + "STRICT GROUNDING RULES: Answer only from the JSON context provided in this conversation. The last user message contains the context packet and the doctor's question. "
+      + "Never invent values, findings, probabilities, model results, guideline text, or citations. If something is absent from the packet, name it as missing — exactly. "
+      + "No diagnosis and no prescribing; you provide decision support to a qualified clinician who makes all medical decisions. "
+      + "No model outputs are connected in this prototype; say so if asked, and never simulate them. "
+      + "CITATIONS: after every factual statement, add its citation marker, e.g. (S1) or (S2) — only markers present in the packet's citationIds. "
+      + "FORMAT: answer in short, precise clinical prose (max ~180 words). Structure: direct answer first, then 2-4 short supporting bullets, then a 'Missing / to verify' line when relevant. "
+      + "If the question cannot be answered from the packet, reply that you won't guess and list what data would be needed.";
+    return answer(doctor,"DOCTOR",system,packet,input.message(),input.encounterId());
+  }
+
+  @PostMapping("/patient/me/assistant") @Transactional
+  Map<String,Object> patientAsk(@Valid @RequestBody AskInput input,Authentication auth) {
+    long patient = care.actor(auth);
+    Map<String,Object> packet = grounded.patientPacket(patient);
+    String system = "You are Aeris, the patient's results companion (research prototype) — warm, calm, and clear, using short plain sentences (about CEFR-B1). "
+      + "You speak with the person whose record is summarized in the context packet. "
+      + "HARD LIMITS: never diagnose; never suggest, adjust, or discuss doses of medication; never interpret test results beyond what the released summaries say; never mention other patients. "
+      + "You may: re-explain the released information in simpler words, define the educational terms provided, explain the appointment status shown, and suggest preparing questions for the care team. "
+      + "If a question needs clinical judgement or is missing from the record, kindly refuse, and end with a suggestion to contact the care team. "
+      + "For any symptom or urgency remark, direct the person to real contact channels — never offer chat-based comfort as a substitute for care. "
+      + "CITATIONS: reference sources as (S1)… only when factual claims come directly from that source. "
+      + "FORMAT: max ~150 words, friendly tone, no jargon without explaining it, use the person's first name once at the start.";
+    return answer(patient,"PATIENT",system,packet,input.message(),null);
+  }
+
+  @PostMapping("/admin/me/assistant") @Transactional
+  Map<String,Object> adminAsk(@Valid @RequestBody AskInput input,Authentication auth) {
+    long admin = care.actor(auth);
+    Map<String,Object> packet = grounded.adminPacket(admin);
+    String system = "You are Aeris's workspace operations assistant (research prototype) for a workspace administrator. "
+      + "You answer only from the aggregated counters in the context packet — counts and statuses only. "
+      + "You have no access to clinical content and must never speculate about it. "
+      + "When a counter is absent, say it is not available. Reference (S1) for counters. FORMAT: max ~120 words, precise and operational.";
+    return answer(admin,"ADMIN",system,packet,input.message(),null);
+  }
+
+  /** Deterministic-shape encounter brief (wrapper around the doctor persona). */
+  @PostMapping("/doctor/me/encounters/{id}/brief") @Transactional
+  Map<String,Object> brief(@PathVariable long id,Authentication auth) {
+    long doctor = care.actor(auth);
+    if (!llm.available()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"Assistant is not configured");
+    Map<String,Object> packet = grounded.doctorPacket(doctor,id);
+    Map<String,Object> clinician = care.one("select display_name from app_user where id=?",doctor);
+    String system = "You are Aeris, writing a pre-review encounter brief (decision support, never a conclusion) for Dr. "
+      + clinician.get("display_name") + ". "
+      + "GROUNDING: use only the provided packet; mark missing data as 'Not recorded'; no invented findings or model outputs (no models are connected); no diagnosis or treatment orders. "
+      + "OUTPUT (four labeled sections): 'Case snapshot' (2-3 sentences with citations), 'Signals to inspect' (bullets referencing the available series/flags with citations), 'Gaps' (bullets of missing modalities/data), 'Suggested next review step' (one neutral sentence — options, not orders). Max ~160 words. Citations (S1)… after factual claims.";
+    return answer(doctor,"DOCTOR",system,packet,"Write the pre-review brief for this encounter.",id);
+  }
+
+  private Map<String,Object> answer(long user,String persona,String system,Map<String,Object> packet,String question,Long encounterId) {
+    if (!llm.available()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"Assistant is not configured — set AERIS_LLM_API_KEY");
+    llm.limit(user);
+    List<Map<String,String>> messages = new ArrayList<>();
+    messages.add(Map.of("role","system","content",system));
+    messages.add(Map.of("role","user","content","CONTEXT PACKET (JSON):\n" + EncounterController.json(packet)));
+    messages.add(Map.of("role","user","content","QUESTION:\n" + question));
+    Map<String,Object> completion;
+    try { completion = llm.complete(messages); }
+    catch (ResponseStatusException e) { throw e; }
+    // Persist provenance (FR-10/FR-12/FR-13)
+    long sessionId = care.insert("insert into chat_session(user_id,persona,encounter_id) values(?,?,?)",user,persona,encounterId);
+    care.insert("insert into chat_message(session_id,sender,content) values(?,'USER',?)",sessionId,question);
+    care.insert("insert into chat_message(session_id,sender,content,citations_json,model_version,prompt_version) values(?,'ASSISTANT',?,?,?,?)",
+      sessionId,String.valueOf(completion.get("content")),EncounterController.json(packet.get("citations")),completion.get("model"),PROMPT_VERSION);
+    care.audit(user,"ASSISTANT_QUERY","chat_session",sessionId);
+    LinkedHashMap<String,Object> out = new LinkedHashMap<>();
+    out.put("sessionId",sessionId);
+    out.put("answer",String.valueOf(completion.get("content")));
+    out.put("citations",packet.get("citations"));
+    out.put("model",completion.get("model"));
+    out.put("promptVersion",PROMPT_VERSION);
+    out.put("persona",persona);
+    return out;
+  }
+}

@@ -1,0 +1,33 @@
+package ai.aeris.api;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Component;
+
+/**
+ * Assembles the full encounter chart (evidence, decisions, context, timeline).
+ * Shared by the clinician and nursing read paths so both surfaces see the same
+ * shapes; scope checks stay in the controllers that call this.
+ */
+@Component
+public class ChartAssembler {
+  private final JdbcTemplate db;
+  ChartAssembler(JdbcTemplate db) { this.db = db; }
+
+  Map<String,Object> chartFor(Map<String,Object> encounter) {
+    long id = ((Number) encounter.get("id")).longValue();
+    long patientId = ((Number) encounter.get("patient_id")).longValue();
+    Map<String,Object> out = new LinkedHashMap<>(encounter);
+    out.put("vitals",db.queryForList("select id,date_format(observed_at,'%Y-%m-%dT%TZ') as observed_at,type,numeric_value,unit,source from vital_observation where encounter_id=? order by observed_at",id));
+    out.put("notes",db.queryForList("select n.id,n.author_id,u.display_name as author,n.body,n.status,n.version,date_format(n.created_at,'%Y-%m-%dT%TZ') as created_at from clinical_note n join app_user u on u.id=n.author_id where n.encounter_id=? order by n.created_at desc",id));
+    out.put("diagnoses",db.queryForList("select id,description,code_system,code,status,date_format(released_at,'%Y-%m-%dT%TZ') as released_at,version,date_format(created_at,'%Y-%m-%dT%TZ') as created_at from diagnosis where encounter_id=? and status<>'RETRACTED' order by created_at desc",id));
+    out.put("prescriptions",db.queryForList("select r.id,r.status,date_format(r.signed_at,'%Y-%m-%dT%TZ') as signed_at,date_format(r.released_at,'%Y-%m-%dT%TZ') as released_at,r.version,i.item_name,i.dose_text,i.route_text,i.frequency_text,i.duration_text,i.instructions from prescription r join prescription_item i on i.prescription_id=r.id where r.encounter_id=? and r.status<>'VOID' order by r.created_at desc",id));
+    out.put("imaging",db.queryForList("select id,modality,view_position,date_format(acquired_at,'%Y-%m-%dT%TZ') as acquired_at,original_name,content_type,file_size_bytes,note,status,date_format(created_at,'%Y-%m-%dT%TZ') as created_at from imaging_study where encounter_id=? order by created_at desc",id));
+    out.put("audio",db.queryForList("select id,kind,body_location,date_format(recorded_at,'%Y-%m-%dT%TZ') as recorded_at,original_name,content_type,file_size_bytes,duration_seconds,note,status,date_format(created_at,'%Y-%m-%dT%TZ') as created_at from audio_recording where encounter_id=? order by created_at desc",id));
+    out.put("patientContext",db.queryForList("select c.id,c.category,c.label,c.detail,c.status,c.entered_by_role,c.version,date_format(c.recorded_at,'%Y-%m-%dT%TZ') as recorded_at from patient_context_entry c where c.patient_id=? and c.status<>'RETRACTED' order by c.recorded_at desc",patientId));
+    out.put("events",db.queryForList("select ev.id,ev.event_type,ev.label,date_format(ev.happened_at,'%Y-%m-%dT%TZ') as happened_at,actor.display_name as actor_name from encounter_event ev left join app_user actor on actor.id=ev.actor_id where ev.encounter_id=? order by ev.happened_at desc limit 100",id));
+    out.put("flags",db.queryForList("select f.id,f.flag_type,f.severity,f.message,f.rule_version,date_format(f.created_at,'%Y-%m-%dT%TZ') as created_at from observation_flag f where f.encounter_id=? order by f.created_at desc limit 20",id));
+    return out;
+  }
+}

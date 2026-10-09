@@ -1,0 +1,309 @@
+openapi: 3.1.0
+info:
+  title: Aeris API
+  version: "1.0"
+  description: >
+    System of record for the Aeris respiratory triage and care platform (research
+    prototype). All responses are JSON; timestamps are ISO 8601 UTC (Z suffix);
+    errors use `{ "error": string }` or RFC 7807 problem details. Authorization
+    is enforced server-side on every request against current account state;
+    object-level scope is non-disclosing (404, not 403). This contract is
+    hand-maintained alongside the implementation; `web/lib/encounters-api.ts`
+    mirrors the clinical-core subset for the frontend.
+servers:
+  - url: http://127.0.0.1:8088
+    description: Local demo API
+security:
+  - bearerAuth: []
+paths:
+  /api/v1/auth/login:
+    post:
+      security: []
+      summary: Issue access + refresh tokens (per-email throttle 5 failures / 15 min)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string }
+      responses:
+        "200": { description: Session issued; body contains accessToken, refreshToken, expiresIn, user }
+        "401": { $ref: "#/components/responses/Error" }
+        "429": { description: Login throttle engaged }
+  /api/v1/auth/register:
+    post:
+      security: []
+      summary: Patient-only self registration
+      responses:
+        "200": { description: Session issued for the new PATIENT account }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { description: Public signup disabled }
+  /api/v1/auth/refresh:
+    post:
+      security: []
+      summary: Rotate refresh token (single use; reuse revokes the family)
+      responses:
+        "200": { description: New session }
+        "401": { $ref: "#/components/responses/Error" }
+  /api/v1/auth/logout:
+    post:
+      security: []
+      summary: Revoke a refresh token
+      responses:
+        "200": { description: OK }
+  /api/v1/account/me:
+    get: { summary: Current account profile (role-derived fields) , responses: { "200": { description: Profile map } } }
+    patch:
+      summary: Update display name / phone / role-specific profile fields
+      responses:
+        "200": { description: Updated profile }
+        "400": { $ref: "#/components/responses/Error" }
+  /api/v1/account/password:
+    post:
+      summary: Change password (bumps token_version; revokes all sessions)
+      responses:
+        "200": { description: OK }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+  /api/v1/admin/users:
+    get: { summary: Organization accounts (admin-only, org-scoped), responses: { "200": { description: Account list } } }
+    post:
+      summary: Provision DOCTOR / NURSE / ADMIN account (reason required, audited)
+      responses:
+        "200": { description: Created }
+        "400": { $ref: "#/components/responses/Error" }
+  /api/v1/admin/users/{id}/status:
+    patch:
+      summary: Enable/disable account (reason required; sessions invalidated; audited)
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200": { description: Updated }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/admin/audit:
+    get: { summary: Latest 50 audit events (org-scoped), responses: { "200": { description: Audit rows } } }
+  /api/v1/doctors:
+    get: { summary: Directory of accepting doctors (PATIENT/DOCTOR), responses: { "200": { description: Doctor list } } }
+  /api/v1/doctors/{id}/slots:
+    get:
+      summary: Open availability slots for a doctor
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses: { "200": { description: Slot list } }
+  /api/v1/patient/me/appointments:
+    get: { summary: Own appointments, responses: { "200": { description: Appointment list } } }
+    post:
+      summary: Request an appointment on an OPEN slot (slot ≥ 1h ahead)
+      responses:
+        "200": { description: Requested }
+        "409": { description: Slot no longer available }
+  /api/v1/patient/me/appointments/{id}:
+    patch:
+      summary: Patient transition — CANCEL, PROPOSE, ACCEPT_PROPOSAL, REJECT_PROPOSAL
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses: { "200": { description: New status } }
+  /api/v1/patient/me/records:
+    get: { summary: Own released summaries, released diagnoses, signed+released prescriptions, responses: { "200": { description: Records } } }
+  /api/v1/patient/me/context:
+    get: { summary: Own fiche context (V7) — typed entries with provenance, responses: { "200": { description: Context list } } }
+    post:
+      summary: Add context entry — category ALLERGY|MEDICATION|CONDITION|SURGERY_HISTORY|FAMILY_HISTORY|SMOKING|QUESTION|CONCERN
+      responses:
+        "200": { description: Created (id, status) }
+        "400": { $ref: "#/components/responses/Error" }
+  /api/v1/patient/me/context/{id}:
+    patch:
+      summary: Edit own entry (label/detail/status; version bumps)
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses: { "200": { description: Updated } }
+    delete:
+      summary: Retract own entry (soft; row preserved for provenance)
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses: { "200": { description: Retracted } }
+  /api/v1/doctor/me/encounters:
+    get:
+      summary: Assigned-only encounter list — filters status, q (name prefix / complaint), cursor pagination; includes latest SpO₂ and vitals_count
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [OPEN, REVIEWING, DECIDED, CLOSED] } }
+        - { name: q, in: query, schema: { type: string, maxLength: 80 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses: { "200": { description: Encounter rows (+nextCursor/hasMore on the last row) } }
+    post:
+      summary: Intake — create encounter for an assigned patient (partial OK; EMERGENCY|FOLLOW_UP|CONSULTATION)
+      responses:
+        "200": { description: Created (id, status=OPEN) }
+        "400": { $ref: "#/components/responses/Error" }
+  /api/v1/doctor/me/encounters/{id}:
+    get:
+      summary: Full chart — encounter, vitals, notes, diagnoses, prescriptions, imaging, audio, patientContext, timeline events
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200": { description: Chart }
+        "404": { description: Unassigned or missing (non-disclosing) }
+    patch:
+      summary: Lifecycle + plan — status transition OPEN→REVIEWING→DECIDED→CLOSED with documented reopens; plan_text; follow_up_at. Each change is evented and audited
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200": { description: Applied }
+        "409": { description: Illegal transition }
+  /api/v1/doctor/me/encounters/{id}/notes:
+    post: { summary: Add clinician note (DRAFT; evented), parameters: [{ $ref: "#/components/parameters/Id" }], responses: { "200": { description: Note id } } }
+  /api/v1/doctor/me/encounters/{id}/vitals:
+    post:
+      summary: Record vital — type whitelist with plausible ranges and canonical unit normalization
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200": { description: Recorded (id, type, unit) }
+        "400": { description: Implausible value/unit/time }
+  /api/v1/doctor/me/encounters/{id}/imaging:
+    post:
+      summary: Attach chest imaging (multipart; JPEG/PNG/DICOM ≤ 25 MB) — metadata row + UUID file outside web root
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses: { "200": { description: Attached } }
+  /api/v1/doctor/me/encounters/{id}/audio:
+    post:
+      summary: Attach audio (multipart; WAV/MP3/M4A/WebM ≤ 15 MB; kind AUSCULTATION|VOICE)
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses: { "200": { description: Attached } }
+  /api/v1/doctor/me/media/{resource}/{id}:
+    get:
+      summary: Stream imaging/audio bytes (fresh assignment check; read audited)
+      parameters:
+        - { name: resource, in: path, required: true, schema: { type: string, enum: [imaging, audio] } }
+        - { $ref: "#/components/parameters/Id" }
+      responses:
+        "200": { description: File bytes }
+        "404": { description: Missing or out of scope }
+  /api/v1/doctor/me/encounters/{id}/release:
+    post:
+      summary: Release plain-language patient summary (single release per encounter; releases confirmed diagnoses and signed prescriptions)
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200": { description: Released }
+        "409": { description: Already released }
+  /api/v1/doctor/me/patients:
+    get: { summary: Assigned roster (optional q name prefix), responses: { "200": { description: Roster } } }
+  /api/v1/doctor/me/patients/{id}:
+    get:
+      summary: Patient fiche — demographics, context entries (provenance), encounter history
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses: { "200": { description: Fiche } }
+  /api/v1/doctor/me/digest:
+    get: { summary: Needs-attention counters (appointments requested, encounters by status, recent patient context) + latest events, responses: { "200": { description: Digest } } }
+  /api/v1/doctor/me/note-templates:
+    get: { summary: Shared (org) + personal note templates, optional visitType filter, responses: { "200": { description: Templates } } }
+    post: { summary: Create personal template (title, body, visitType?), responses: { "200": { description: Created } } }
+  /api/v1/doctor/me/note-templates/{id}:
+    patch: { summary: Edit own personal template, parameters: [{ $ref: "#/components/parameters/Id" }], responses: { "200": { description: Updated } } }
+    delete: { summary: Delete own personal template, parameters: [{ $ref: "#/components/parameters/Id" }], responses: { "200": { description: Deleted } } }
+  /api/v1/doctor/me/diagnoses:
+    post: { summary: Record working/confirmed diagnosis (clinician-owned; never model output), responses: { "200": { description: Created } } }
+  /api/v1/doctor/me/diagnoses/{id}:
+    patch: { summary: Edit working diagnosis, parameters: [{ $ref: "#/components/parameters/Id" }], responses: { "200": { description: Updated } } }
+    delete: { summary: Retract diagnosis (status RETRACTED), parameters: [{ $ref: "#/components/parameters/Id" }], responses: { "200": { description: Retracted } } }
+  /api/v1/doctor/me/diagnoses/{id}/release:
+    post: { summary: Release a CONFIRMED diagnosis to the patient, parameters: [{ $ref: "#/components/parameters/Id" }], responses: { "200": { description: Released } } }
+  /api/v1/doctor/me/prescriptions:
+    post: { summary: Draft prescription (DRAFT), responses: { "200": { description: Created } } }
+  /api/v1/doctor/me/prescriptions/{id}:
+    patch: { summary: Edit DRAFT prescription, parameters: [{ $ref: "#/components/parameters/Id" }], responses: { "200": { description: Updated } } }
+    delete: { summary: Void prescription, parameters: [{ $ref: "#/components/parameters/Id" }], responses: { "200": { description: Voided } } }
+  /api/v1/doctor/me/prescriptions/{id}/sign:
+    post: { summary: Sign DRAFT prescription, parameters: [{ $ref: "#/components/parameters/Id" }], responses: { "200": { description: Signed } } }
+  /api/v1/doctor/me/prescriptions/{id}/release:
+    post: { summary: Release SIGNED prescription to the patient, parameters: [{ $ref: "#/components/parameters/Id" }], responses: { "200": { description: Released } } }
+  /api/v1/doctor/me/appointments:
+    get: { summary: Own appointments, responses: { "200": { description: List } } }
+  /api/v1/doctor/me/appointments/{id}:
+    patch:
+      summary: Doctor transition — CONFIRM (creates assignment), DECLINE, CANCEL, COMPLETE, PROPOSE, ACCEPT_PROPOSAL, REJECT_PROPOSAL
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses: { "200": { description: New status } }
+  /api/v1/doctor/me/slots:
+    get: { summary: Own future slots, responses: { "200": { description: Slots } } }
+    post:
+      summary: Create a 30-minute OPEN slot (1h–180d ahead; overlap-checked; audited)
+      responses:
+        "200": { description: Created }
+        "409": { description: Overlaps existing availability }
+  /api/v1/doctor/me/slots/{id}:
+    delete: { summary: Block an OPEN slot, parameters: [{ $ref: "#/components/parameters/Id" }], responses: { "200": { description: Blocked } } }
+  /api/v1/nurse/me/encounters:
+    get: { summary: Encounters of nurse-assigned patients (read; optional status filter), responses: { "200": { description: Encounter rows } } }
+    post:
+      summary: Register encounter (emergency intake) for a nurse-assigned patient
+      responses: { "200": { description: Created } }
+  /api/v1/nurse/me/encounters/{id}:
+    get: { summary: Read-only chart for a nurse-assigned patient, parameters: [{ $ref: "#/components/parameters/Id" }], responses: { "200": { description: Chart } } }
+  /api/v1/nurse/me/encounters/{id}/vitals:
+    post: { summary: Record vital (same validation rules as clinician path), parameters: [{ $ref: "#/components/parameters/Id" }], responses: { "200": { description: Recorded } } }
+  /api/v1/nurse/me/encounters/{id}/audio:
+    post: { summary: Attach audio recording (same storage rules), parameters: [{ $ref: "#/components/parameters/Id" }], responses: { "200": { description: Attached } } }
+  /api/v1/nurse/me/media/{resource}/{id}:
+    get: { summary: Stream media for a nurse-assigned encounter, parameters: [{ $ref: "#/components/parameters/Id" }], responses: { "200": { description: File bytes } } }
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+  parameters:
+    Id: { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+  responses:
+    Error:
+      description: Stable error object; no sensitive internals
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error: { type: string }
+  /api/v1/doctor/me/availability:
+    get:
+      summary: Availability board — weekly rules, unavailability periods, generated slots (with booked_status when RESERVED). Generation is idempotent over a rolling 28-day horizon
+      responses: { "200": { description: Board } }
+  /api/v1/doctor/me/availability/rules:
+    post:
+      summary: Create weekly rule (weekday 1-7, startMinute/endMinute, slotMinutes 10-120, zoneId) and generate slots; skips past times and unavailability windows
+      responses: { "200": { description: Created (+generated count) } }
+  /api/v1/doctor/me/availability/rules/{id}:
+    patch: { summary: Edit rule window or pause/resume (ACTIVE|PAUSED), parameters: [{ $ref: "#/components/parameters/Id" }], responses: { "200": { description: Updated } } }
+    delete: { summary: Delete rule (generated slots remain; block them explicitly if unwanted), parameters: [{ $ref: "#/components/parameters/Id" }], responses: { "200": { description: Deleted } } }
+  /api/v1/doctor/me/availability/unavailability:
+    post:
+      summary: Mark an unavailable period — every overlapping OPEN slot becomes BLOCKED immediately (hidden from patients); future generation skips inside it
+      responses: { "200": { description: Created (+blockedSlots) } }
+  /api/v1/doctor/me/availability/unavailability/{id}:
+    delete: { summary: Remove the period — future slots it had blocked return to OPEN, parameters: [{ $ref: "#/components/parameters/Id" }], responses: { "200": { description: Removed (+reopenedSlots) } } }
+  /api/v1/patient/me/refills:
+    get: { summary: Own refill requests with decisions, responses: { "200": { description: List } } }
+    post:
+      summary: Request a refill (routed to an assigned doctor only; notifies the clinician)
+      responses:
+        "200": { description: Requested }
+        "404": { description: Unassigned patient/doctor pair (non-disclosing) }
+  /api/v1/doctor/me/refills:
+    get: { summary: Refill inbox (REQUESTED first), responses: { "200": { description: List } } }
+  /api/v1/doctor/me/refills/{id}:
+    patch:
+      summary: Decide — APPROVE|DENY from REQUESTED, FULFILL from APPROVED; audited; patient notified
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses: { "200": { description: New status } }
+  /api/v1/patient/me/notifications:
+    get: { summary: Notification box (unreadCount + latest 50), responses: { "200": { description: Box } } }
+  /api/v1/doctor/me/notifications:
+    get: { summary: Notification box (unreadCount + latest 50), responses: { "200": { description: Box } } }
+  /api/v1/patient/me/notifications/{id}/read:
+    patch: { summary: Mark one as read, parameters: [{ $ref: "#/components/parameters/Id" }], responses: { "200": { description: Marked } } }
+  /api/v1/doctor/me/notifications/{id}/read:
+    patch: { summary: Mark one as read, parameters: [{ $ref: "#/components/parameters/Id" }], responses: { "200": { description: Marked } } }
+  /api/v1/patient/me/notifications/read-all:
+    post: { summary: Mark all as read (audited), responses: { "200": { description: Marked } } }
+  /api/v1/doctor/me/notifications/read-all:
+    post: { summary: Mark all as read (audited), responses: { "200": { description: Marked } } }
+  /api/v1/patient/me/records/{releaseId}/print:
+    get:
+      summary: Print-friendly HTML of a released visit summary (own only; audited)
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200": { description: text/html print view }
+        "404": { description: Not the owner (non-disclosing) }
