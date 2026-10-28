@@ -25,6 +25,8 @@ import ai.aeris.api.dto.EncounterDtos.NoteInput;
 import ai.aeris.api.dto.EncounterDtos.ReassignInput;
 import ai.aeris.api.dto.EncounterDtos.UpdateInput;
 import ai.aeris.api.dto.EncounterDtos.VitalInput;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 
 /**
  * Assigned clinician encounters: scoped list/intake, lifecycle, notes, vitals.
@@ -32,6 +34,7 @@ import ai.aeris.api.dto.EncounterDtos.VitalInput;
  */
 @RestController
 @RequestMapping("/api/v1")
+@Tag(name = "02 · Doctor — encounters")
 public class EncounterController {
   static final Set<String> VISIT_TYPES = Set.of("EMERGENCY","FOLLOW_UP","CONSULTATION");
   private static final Map<String,Set<String>> NEXT_STATUS = Map.of(
@@ -45,6 +48,7 @@ public class EncounterController {
   private final ChartAssembler chart;
   private final VitalsFlags flags;
   EncounterController(CareRepository care,ChartAssembler chart,VitalsFlags flags) { this.care = care; this.chart = chart; this.flags = flags; }
+  @Operation(summary = "Triage queue", description = "Encounters assigned to the caller, newest first.")
   @GetMapping("/doctor/me/encounters")
   List<Map<String,Object>> list(@RequestParam(required=false) String status,@RequestParam(required=false) String q,@RequestParam(required=false) String cursor,Authentication auth) {
     long doctor = care.actor(auth);
@@ -82,6 +86,7 @@ public class EncounterController {
     return rows;
   }
 
+  @Operation(summary = "Create an encounter", description = "Visit-type allowlist; emits an encounter event and audit row.")
   @PostMapping("/doctor/me/encounters") @Transactional
   Map<String,Object> create(@Valid @RequestBody CreateInput input,Authentication auth) {
     long doctor = care.actor(auth);
@@ -98,6 +103,7 @@ public class EncounterController {
     return Map.of("id",id,"status","OPEN");
   }
 
+  @Operation(summary = "Open the clinical chart", description = "Aggregated chart (vitals, notes, diagnoses, prescriptions, imaging, audio, context, events, flags). Assigned only.")
   @GetMapping("/doctor/me/encounters/{id}")
   Map<String,Object> chart(@PathVariable long id,Authentication auth) {
     long doctor = care.actor(auth);
@@ -106,6 +112,7 @@ public class EncounterController {
     return chart.chartFor(encounter);
   }
 
+  @Operation(summary = "Update an encounter", description = "Optimistic version check on editable fields.")
   @PatchMapping("/doctor/me/encounters/{id}") @Transactional
   Map<String,Object> update(@PathVariable long id,@RequestBody UpdateInput input,Authentication auth) {
     long doctor = care.actor(auth);
@@ -146,6 +153,7 @@ public class EncounterController {
     if (!touched) throw new BadRequest("Nothing to update");
     return Map.of("id",id,"status",statusOut);
   }
+  @Operation(summary = "Reassign to another clinician", description = "Reason required; both doctors are audited and the previous clinician loses access.")
   @PostMapping("/doctor/me/encounters/{id}/reassign") @Transactional
   Map<String,Object> reassign(@PathVariable long id,@Valid @RequestBody ReassignInput input,Authentication auth) {
     long doctor = care.actor(auth);
@@ -162,6 +170,7 @@ public class EncounterController {
     return Map.of("id",id,"doctorId",input.newDoctorId());
   }
 
+  @Operation(summary = "Add a clinical note", description = "Author stamped from the token; versioned.")
   @PostMapping("/doctor/me/encounters/{id}/notes") @Transactional
   Map<String,Object> addNote(@PathVariable long id,@Valid @RequestBody NoteInput input,Authentication auth) {
     long doctor = care.actor(auth);
@@ -172,6 +181,7 @@ public class EncounterController {
     return Map.of("id",noteId,"status","DRAFT");
   }
 
+  @Operation(summary = "Record vitals", description = "Validated by the shared vital rules; deterministic observation flags fire automatically.")
   @PostMapping("/doctor/me/encounters/{id}/vitals") @Transactional
   Map<String,Object> addVital(@PathVariable long id,@Valid @RequestBody VitalInput input,Authentication auth) {
     long doctor = care.actor(auth);

@@ -9,6 +9,8 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import ai.aeris.api.repository.CareRepository;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 
 /**
  * Patient-facing care discovery: enhanced directory (clinic location, city,
@@ -17,10 +19,12 @@ import ai.aeris.api.repository.CareRepository;
  */
 @RestController
 @RequestMapping("/api/v1/doctors")
+@Tag(name = "08 · Care discovery")
 public class DoctorDirectoryController {
   private final CareRepository care;
   DoctorDirectoryController(CareRepository care) { this.care = care; }
 
+  @Operation(summary = "Care directory", description = "Published doctors with ratings, location, distance inputs and the next available créneau.")
   @GetMapping("/me/directory")
   List<Map<String,Object>> patientDirectory(Authentication auth) {
     long actor = care.actor(auth);
@@ -51,6 +55,7 @@ public class DoctorDirectoryController {
     }
   }
 
+  @Operation(summary = "Doctor details", description = "Full profile, reviews, OPEN slots and next availability. Audited read.")
   @GetMapping("/{id}/details")
   Map<String,Object> details(@PathVariable long id,Authentication auth) {
     long actor = care.actor(auth);

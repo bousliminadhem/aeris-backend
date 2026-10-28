@@ -10,6 +10,8 @@ import static ai.aeris.api.common.ApiErrors.*;
 import ai.aeris.api.repository.CareRepository;
 import ai.aeris.api.dto.RefillDtos.DecisionInput;
 import ai.aeris.api.dto.RefillDtos.RefillInput;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 
 /**
  * Prescription refill requests. Patients ask their assigned clinician; decisions
@@ -18,9 +20,11 @@ import ai.aeris.api.dto.RefillDtos.RefillInput;
  */
 @RestController
 @RequestMapping("/api/v1")
+@Tag(name = "07 · Patient portal")
 public class RefillController {
   private final CareRepository care;
   RefillController(CareRepository care) { this.care = care; }
+  @Operation(summary = "My refill requests", description = "Requests for signed prescriptions of the caller.")
   @GetMapping("/patient/me/refills")
   List<Map<String,Object>> mine(Authentication auth) {
     long patient = care.actor(auth);
@@ -29,6 +33,7 @@ public class RefillController {
       + "from refill_request r join app_user u on u.id=r.doctor_id where r.patient_id=? order by r.created_at desc limit 50", patient);
   }
 
+  @Operation(summary = "Request a refill", description = "Requires a signed prescription owned by the caller.")
   @PostMapping("/patient/me/refills") @Transactional
   Map<String,Object> request(@Valid @RequestBody RefillInput input,Authentication auth) {
     long patient = care.actor(auth);
@@ -40,6 +45,7 @@ public class RefillController {
     return Map.of("id",id,"status","REQUESTED");
   }
 
+  @Operation(summary = "Refill inbox", description = "Requests for the caller's patients.")
   @GetMapping("/doctor/me/refills")
   List<Map<String,Object>> inbox(Authentication auth) {
     long doctor = care.actor(auth);
@@ -48,6 +54,7 @@ public class RefillController {
       + "from refill_request r join app_user u on u.id=r.patient_id where r.doctor_id=? order by r.status='REQUESTED' desc, r.created_at desc limit 50", doctor);
   }
 
+  @Operation(summary = "Decide a refill", description = "Approve or decline with a clinician note; audited.")
   @PatchMapping("/doctor/me/refills/{id}") @Transactional
   Map<String,Object> decide(@PathVariable long id,@RequestBody DecisionInput input,Authentication auth) {
     long doctor = care.actor(auth);

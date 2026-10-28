@@ -17,6 +17,8 @@ import ai.aeris.api.repository.CareRepository;
 import ai.aeris.api.service.GroundedContext;
 import ai.aeris.api.service.LlmService;
 import ai.aeris.api.dto.AssistantDtos.AskInput;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 
 /**
  * The grounded assistant. Every persona (clinician, patient, admin) gets:
@@ -27,12 +29,14 @@ import ai.aeris.api.dto.AssistantDtos.AskInput;
  */
 @RestController
 @RequestMapping("/api/v1")
+@Tag(name = "11 · Grounded assistant")
 public class AssistantController {
   static final String PROMPT_VERSION = "persona-v1";
   private final CareRepository care;
   private final GroundedContext grounded;
   private final LlmService llm;
   AssistantController(CareRepository care,GroundedContext grounded,LlmService llm) { this.care = care; this.grounded = grounded; this.llm = llm; }
+  @Operation(summary = "Ask the clinical assistant", description = "Answers only from encounters assigned to the caller, with S# citations. Never diagnoses or prescribes. 12 requests/min/user.")
   @PostMapping("/doctor/me/assistant") @Transactional
   Map<String,Object> doctorAsk(@Valid @RequestBody AskInput input,Authentication auth) {
     long doctor = care.actor(auth);
@@ -51,6 +55,7 @@ public class AssistantController {
     return answer(doctor,"DOCTOR",system,packet,input.message(),input.encounterId());
   }
 
+  @Operation(summary = "Ask the patient assistant", description = "Uses released content only. Hard refusals on dosing, diagnosis and any other patient's data.")
   @PostMapping("/patient/me/assistant") @Transactional
   Map<String,Object> patientAsk(@Valid @RequestBody AskInput input,Authentication auth) {
     long patient = care.actor(auth);
@@ -66,6 +71,7 @@ public class AssistantController {
     return answer(patient,"PATIENT",system,packet,input.message(),null);
   }
 
+  @Operation(summary = "Ask the ops assistant", description = "Counters and statuses only; no clinical rows are exposed.")
   @PostMapping("/admin/me/assistant") @Transactional
   Map<String,Object> adminAsk(@Valid @RequestBody AskInput input,Authentication auth) {
     long admin = care.actor(auth);
@@ -78,6 +84,7 @@ public class AssistantController {
   }
 
   /** Deterministic-shape encounter brief (wrapper around the doctor persona). */
+  @Operation(summary = "Generate a pre-review brief", description = "Snapshot, signals to inspect, data gaps and a neutral next step for one assigned encounter. Clinician review required.")
   @PostMapping("/doctor/me/encounters/{id}/brief") @Transactional
   Map<String,Object> brief(@PathVariable long id,Authentication auth) {
     long doctor = care.actor(auth);

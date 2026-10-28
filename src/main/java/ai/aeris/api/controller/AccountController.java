@@ -30,8 +30,12 @@ import ai.aeris.api.dto.AccountDtos.Profile;
 import ai.aeris.api.dto.AuthDtos.Login;
 import ai.aeris.api.dto.AuthDtos.Refresh;
 import ai.aeris.api.dto.AuthDtos.Register;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 
 @RestController
+@Tag(name = "01 · Authentication & account")
 public class AccountController {
   private final JdbcTemplate db;
   private final CareRepository care;
@@ -43,6 +47,8 @@ public class AccountController {
   AccountController(JdbcTemplate db,CareRepository care,PasswordEncoder passwords,JwtEncoder jwt,AuthThrottle throttle,@Value("${aeris.auth.public-signup}") boolean publicSignup) {
     this.db=db;this.care=care;this.passwords=passwords;this.jwt=jwt;this.throttle=throttle;this.publicSignup=publicSignup;
   }
+  @Operation(summary = "Sign in", description = "Returns a 15-minute access JWT and a single-use refresh token. Per-email throttle: 5 failures lock the account for 15 minutes.")
+@SecurityRequirements
   @PostMapping("/api/v1/auth/login")
   Map<String,Object> login(@RequestBody Login body) {
     String email=body.email()==null?"":body.email().trim().toLowerCase();
@@ -56,6 +62,8 @@ public class AccountController {
     return issue(rows.get(0));
   }
 
+  @Operation(summary = "Register a patient", description = "Public patient self-registration only. Password policy: 12+ characters with upper, lower, digit and symbol.")
+@SecurityRequirements
   @PostMapping("/api/v1/auth/register") @Transactional
   Map<String,Object> register(@RequestBody Register body) {
     if(!publicSignup) throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Patient registration is disabled");
@@ -73,6 +81,8 @@ public class AccountController {
     return issue(care.one("select id,email,display_name,role,token_version from app_user where id=?",id));
   }
 
+  @Operation(summary = "Rotate session", description = "Exchanges a valid refresh token for a new token pair. Reuse of a rotated token revokes the session family.")
+@SecurityRequirements
   @PostMapping("/api/v1/auth/refresh") @Transactional
   Map<String,Object> refresh(@RequestBody Refresh body) {
     if(body.refreshToken()==null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
@@ -83,9 +93,11 @@ public class AccountController {
     return issue(care.one("select id,email,display_name,role,token_version from app_user where id=?",user));
   }
 
+  @Operation(summary = "Sign out", description = "Revokes the current refresh session. Access tokens expire on their own within 15 minutes.")
   @PostMapping("/api/v1/auth/logout")
   void logout(@RequestBody Refresh body) { if(body.refreshToken()!=null) db.update("update refresh_session set revoked_at=UTC_TIMESTAMP(6) where token_hash=?",hash(body.refreshToken())); }
 
+  @Operation(summary = "Current account", description = "Role-scoped profile projection including avatar presence and doctor directory state.")
   @GetMapping("/api/v1/account/me")
   Map<String,Object> me(Authentication auth) {
     long id=care.actor(auth);
@@ -93,6 +105,7 @@ public class AccountController {
     return row;
   }
 
+  @Operation(summary = "Update my profile", description = "Role-scoped fields only (patient contacts vs doctor professional fields). Audited.")
   @PatchMapping("/api/v1/account/me") @Transactional
   Map<String,Object> update(Authentication auth,@RequestBody Profile body) {
     long id=care.actor(auth);
@@ -106,6 +119,7 @@ public class AccountController {
     return me(auth);
   }
 
+  @Operation(summary = "Change password", description = "Requires the current password; increments token_version so every existing session is signed out.")
   @PostMapping("/api/v1/account/password") @Transactional
   void password(Authentication auth,@RequestBody PasswordChange body) {
     long id=care.actor(auth);

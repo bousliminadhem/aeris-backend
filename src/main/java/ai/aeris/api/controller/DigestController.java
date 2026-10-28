@@ -6,16 +6,20 @@ import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 import ai.aeris.api.repository.CareRepository;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 
 /**
  * Clinician digest: real "needs attention" counters and the latest timeline
  * activity, all strictly scoped to the signed-in doctor's own work.
  */
 @RestController
+@Tag(name = "12 · Notifications, templates & digest")
 public class DigestController {
   private final CareRepository care;
   DigestController(CareRepository care) { this.care = care; }
 
+  @Operation(summary = "Daily digest", description = "Assigned-encounter counters and recent activity for the caller.")
   @GetMapping("/api/v1/doctor/me/digest")
   Map<String,Object> digest(Authentication auth) {
     long doctor = care.actor(auth);

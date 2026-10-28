@@ -19,6 +19,8 @@ import static ai.aeris.api.common.ApiErrors.*;
 import ai.aeris.api.repository.CareRepository;
 import ai.aeris.api.repository.EvidenceStore;
 import ai.aeris.api.dto.EvidenceDtos.AttachResponse;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 
 /**
  * Clinician evidence attachments: chest imaging and auscultation/voice audio
@@ -27,6 +29,7 @@ import ai.aeris.api.dto.EvidenceDtos.AttachResponse;
  */
 @RestController
 @RequestMapping("/api/v1")
+@Tag(name = "06 · Doctor — patients & documents")
 public class EvidenceController {
   private final CareRepository care;
   private final EvidenceStore store;
@@ -40,6 +43,7 @@ public class EvidenceController {
     this.imagingMaxBytes = imagingMax;
     this.audioMaxBytes = audioMax;
   }
+  @Operation(summary = "Attach chest imaging", description = "multipart/form-data; JPEG, PNG or DICOM up to 25 MB. Stored privately and audited.")
   @PostMapping(value="/doctor/me/encounters/{id}/imaging", consumes=MediaType.MULTIPART_FORM_DATA_VALUE) @Transactional
   AttachResponse uploadImaging(@PathVariable long id, @RequestPart("file") MultipartFile file,
       @RequestParam(required=false) String viewPosition, @RequestParam(required=false) String acquiredAt,
@@ -49,6 +53,7 @@ public class EvidenceController {
     return attachImaging(encounter, doctor, file, viewPosition, acquiredAt, note);
   }
 
+  @Operation(summary = "Attach lung sounds or voice intake", description = "multipart/form-data; WAV, MP3, M4A or WebM. Stored privately and audited.")
   @PostMapping(value="/doctor/me/encounters/{id}/audio", consumes=MediaType.MULTIPART_FORM_DATA_VALUE) @Transactional
   AttachResponse uploadAudio(@PathVariable long id, @RequestPart("file") MultipartFile file,
       @RequestParam(defaultValue="AUSCULTATION") String kind, @RequestParam(required=false) String recordedAt,
@@ -105,6 +110,7 @@ public class EvidenceController {
     return new AttachResponse(rowId, "ATTACHED", contentType, safeName(file), file.getSize());
   }
 
+  @Operation(summary = "Read stored evidence", description = "Scope-checked stream for imaging/audio belonging to the caller's encounters.")
   @GetMapping("/doctor/me/media/{resource}/{id}")
   ResponseEntity<FileSystemResource> download(@PathVariable String resource, @PathVariable long id, Authentication auth) {
     long doctor = care.actor(auth);

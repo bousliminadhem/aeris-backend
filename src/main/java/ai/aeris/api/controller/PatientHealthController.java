@@ -17,6 +17,8 @@ import ai.aeris.api.repository.CareRepository;
 import ai.aeris.api.dto.PatientHealthDtos.ReportInput;
 import ai.aeris.api.dto.PatientHealthDtos.ShareInput;
 import ai.aeris.api.dto.PatientHealthDtos.VitalInput;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 
 /**
  * Patient health tools: home vitals log, the educational symptom guide, and
@@ -25,6 +27,7 @@ import ai.aeris.api.dto.PatientHealthDtos.VitalInput;
  */
 @RestController
 @RequestMapping("/api/v1")
+@Tag(name = "07 · Patient portal")
 public class PatientHealthController {
   // type -> {min,max,unit}
   private static final Map<String,double[]> HOME_RANGES = Map.of(
@@ -38,6 +41,7 @@ public class PatientHealthController {
   PatientHealthController(CareRepository care) { this.care = care; }
   // ————— Home vitals log —————
 
+  @Operation(summary = "My health log", description = "Self-reported vitals, newest first, with range feedback.")
   @GetMapping("/patient/me/vitals")
   List<Map<String,Object>> vitals(Authentication auth) {
     long patient = care.actor(auth);
@@ -46,6 +50,7 @@ public class PatientHealthController {
       "select id,type,numeric_value,unit,device_note,shared,date_format(recorded_at,'%Y-%m-%dT%TZ') as recorded_at from patient_vitals_entry where patient_id=? order by recorded_at desc limit 120",patient);
   }
 
+  @Operation(summary = "Add a vital entry", description = "Validated against the shared range rules; no diagnosis is produced.")
   @PostMapping("/patient/me/vitals") @Transactional
   Map<String,Object> addVital(@Valid @RequestBody VitalInput input,Authentication auth) {
     long patient = care.actor(auth);
@@ -63,6 +68,7 @@ public class PatientHealthController {
     return Map.of("id",id,"type",type,"unit",unit);
   }
 
+  @Operation(summary = "Delete a vital entry", description = "Own entries only.")
   @DeleteMapping("/patient/me/vitals/{id}") @Transactional
   void removeVital(@PathVariable long id,Authentication auth) {
     long patient = care.actor(auth);
@@ -73,6 +79,7 @@ public class PatientHealthController {
 
   // ————— Educational symptom guide —————
 
+  @Operation(summary = "Symptom guide", description = "Deterministic guidance-v1 rules with emergency red flags. Never a diagnosis.")
   @PostMapping("/patient/me/reports/symptom-check") @Transactional
   Map<String,Object> symptomCheck(@Valid @RequestBody ReportInput input,Authentication auth) {
     long patient = care.actor(auth);
@@ -94,6 +101,7 @@ public class PatientHealthController {
     return Map.of("id",id,"report",report);
   }
 
+  @Operation(summary = "My symptom reports", description = "Own reports with sharing state.")
   @GetMapping("/patient/me/reports")
   List<Map<String,Object>> myReports(Authentication auth) {
     long patient = care.actor(auth);
@@ -103,6 +111,7 @@ public class PatientHealthController {
       + "where r.patient_id=? order by r.created_at desc limit 40",patient);
   }
 
+  @Operation(summary = "Share a report with the care team", description = "Own reports only; creates a doctor-visible inbox item.")
   @PostMapping("/patient/me/reports/{id}/share") @Transactional
   Map<String,Object> share(@PathVariable long id,@RequestBody ShareInput input,Authentication auth) {
     long patient = care.actor(auth);
@@ -123,6 +132,7 @@ public class PatientHealthController {
 
   // ————— Doctor-facing views of shared patient tooling —————
 
+  @Operation(summary = "Shared report inbox", description = "Reports shared with the caller by their patients.")
   @GetMapping("/doctor/me/patient-reports")
   List<Map<String,Object>> sharedInbox(Authentication auth) {
     long doctor = care.actor(auth);
@@ -132,6 +142,7 @@ public class PatientHealthController {
       + "from patient_report r join app_user u on u.id=r.patient_id where r.shared_with_doctor_id=? order by r.created_at desc limit 40",doctor);
   }
 
+  @Operation(summary = "Shared report detail", description = "Assigned patients only.")
   @GetMapping("/doctor/me/patient-reports/{id}")
   Map<String,Object> sharedReport(@PathVariable long id,Authentication auth) {
     long doctor = care.actor(auth);

@@ -10,6 +10,10 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RestController;
 import ai.aeris.api.repository.CareRepository;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
 
 /**
  * Print-friendly view of a released visit summary for the signed-in patient.
@@ -17,6 +21,7 @@ import ai.aeris.api.repository.CareRepository;
  * to share with other clinicians. Only explicitly released content is included.
  */
 @RestController
+@Tag(name = "07 · Patient portal")
 public class PrintController {
   private final CareRepository care;
   PrintController(CareRepository care) { this.care = care; }
@@ -26,6 +31,7 @@ public class PrintController {
     return raw.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;").replace("\"","&quot;");
   }
 
+  @Operation(summary = "Printable visit summary", description = "HTML print view of a released summary; own records only.", responses = @ApiResponse(responseCode = "200", description = "Binary document", content = @Content(mediaType = "text/html")))
   @GetMapping("/api/v1/patient/me/records/{releaseId}/print")
   ResponseEntity<String> print(@PathVariable long releaseId, Authentication auth) {
     long patient = care.actor(auth);

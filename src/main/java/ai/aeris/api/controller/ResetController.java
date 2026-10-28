@@ -18,6 +18,9 @@ import static ai.aeris.api.common.ApiErrors.*;
 import ai.aeris.api.repository.CareRepository;
 import ai.aeris.api.dto.ResetDtos.ResetConfirm;
 import ai.aeris.api.dto.ResetDtos.ResetRequest;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 
 /**
  * Self-service password reset. Delivery is the local prototype outbox (no SMTP
@@ -27,6 +30,7 @@ import ai.aeris.api.dto.ResetDtos.ResetRequest;
  */
 @RestController
 @RequestMapping("/api/v1")
+@Tag(name = "01 · Authentication & account")
 public class ResetController {
   private final CareRepository care;
   private final JdbcTemplate db;
@@ -37,6 +41,8 @@ public class ResetController {
       @Value("${aeris.dev-tools:true}") boolean devTools) {
     this.care = care; this.db = db; this.passwords = passwords; this.devTools = devTools;
   }
+  @Operation(summary = "Request a reset code", description = "Enumeration-safe: the response is identical whether or not the address exists. 3 requests per 10 minutes; 30-minute single-use code delivered to the local outbox.")
+@SecurityRequirements
   @PostMapping("/account/password-reset") @Transactional
   Map<String,Object> request(@Valid @RequestBody ResetRequest body) {
     String email = body.email().trim().toLowerCase();
@@ -56,6 +62,8 @@ public class ResetController {
     return Map.of("status","sent");
   }
 
+  @Operation(summary = "Complete a password reset", description = "Validates the one-time code, enforces the strong-password policy and signs out every session.")
+@SecurityRequirements
   @PostMapping("/account/password-confirm") @Transactional
   Map<String,Object> confirm(@Valid @RequestBody ResetConfirm body) {
     String email = body.email().trim().toLowerCase();
@@ -72,6 +80,7 @@ public class ResetController {
   }
 
   /** Prototype delivery channel: admins read the outbox until SMTP arrives. */
+  @Operation(summary = "Local mail outbox", description = "Development only (aeris.dev-tools). ADMIN can read the last reset messages instead of a real SMTP delivery.")
   @GetMapping("/dev/outbox")
   List<Map<String,Object>> outbox(@RequestParam(required=false) String email,Authentication auth) {
     long admin = care.actor(auth);

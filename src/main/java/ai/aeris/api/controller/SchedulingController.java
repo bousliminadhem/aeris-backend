@@ -19,20 +19,26 @@ import ai.aeris.api.dto.SchedulingDtos.BookRequest;
 import ai.aeris.api.dto.SchedulingDtos.Decision;
 import ai.aeris.api.dto.SchedulingDtos.SlotRequest;
 import ai.aeris.api.dto.SchedulingDtos.SlotState;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 
 @RestController
 @RequestMapping("/api/v1")
+@Tag(name = "05 · Scheduling")
 public class SchedulingController {
   private final CareRepository care;
   SchedulingController(CareRepository care) { this.care=care; }
   private long actor(Authentication auth) { return care.actor(auth); }
 
+  @Operation(summary = "My appointments", description = "Patient appointments with proposed alternatives.")
   @GetMapping("/patient/me/appointments") List<Map<String,Object>> patientAppointments(Authentication auth) {
     return care.db().queryForList("select a.id,a.doctor_id,u.display_name as doctor_name,a.slot_id,s.starts_at_utc,s.ends_at_utc,a.status,a.reason,a.clinician_note,p.starts_at_utc as proposed_at_utc,a.updated_at from appointment a join app_user u on u.id=a.doctor_id join availability_slot s on s.id=a.slot_id left join availability_slot p on p.id=a.proposed_slot_id where a.patient_id=? order by s.starts_at_utc desc",actor(auth));
   }
+  @Operation(summary = "Doctor appointments", description = "Appointments for the caller, newest first.")
   @GetMapping("/doctor/me/appointments") List<Map<String,Object>> doctorAppointments(Authentication auth) {
     return care.db().queryForList("select a.id,a.patient_id,u.display_name as patient_name,a.slot_id,s.starts_at_utc,s.ends_at_utc,a.status,a.reason,a.clinician_note,p.starts_at_utc as proposed_at_utc,a.updated_at from appointment a join app_user u on u.id=a.patient_id join availability_slot s on s.id=a.slot_id left join availability_slot p on p.id=a.proposed_slot_id where a.doctor_id=? order by s.starts_at_utc desc",actor(auth));
   }
+  @Operation(summary = "Request an appointment", description = "Books an OPEN slot; serialized on the slot row. Pending doctor confirmation.")
   @PostMapping("/patient/me/appointments") @Transactional Map<String,Object> book(@Valid @RequestBody BookRequest body,Authentication auth) {
     long patient=actor(auth);
     Map<String,Object> slot=care.one("select s.id,s.doctor_id,s.starts_at_utc,s.state,u.organization_id from availability_slot s join app_user u on u.id=s.doctor_id where s.id=? for update",body.slotId());
@@ -46,6 +52,7 @@ public class SchedulingController {
     care.audit(patient,"APPOINTMENT_REQUESTED","appointment",id);
     return Map.of("id",id,"status","REQUESTED");
   }
+  @Operation(summary = "Create a slot", description = "Manual slot creation with overlap protection.")
   @PostMapping("/doctor/me/slots") @Transactional Map<String,Object> addSlot(@Valid @RequestBody SlotRequest body,Authentication auth) {
     long doctor=actor(auth);
     if(body.startsAt().isBefore(Instant.now().plus(1,ChronoUnit.HOURS)) || body.startsAt().isAfter(Instant.now().plus(180,ChronoUnit.DAYS))) throw new BadRequest("Slot must be between one hour and 180 days from now");
@@ -58,10 +65,12 @@ public class SchedulingController {
     care.audit(doctor,"SLOT_CREATED","availability_slot",id);
     return Map.of("id",id,"status","OPEN");
   }
+  @Operation(summary = "My future slots", description = "OPEN/BLOCKED/RESERVED slots after now.")
   @GetMapping("/doctor/me/slots") List<Map<String,Object>> mySlots(Authentication auth) {
     return care.db().queryForList("select id,starts_at_utc,ends_at_utc,zone_id,state,version from availability_slot where doctor_id=? and starts_at_utc>UTC_TIMESTAMP(6) order by starts_at_utc",actor(auth));
   }
   /** Doctor toggles a créneau OPEN↔BLOCKED from the day calendar. Booked slots can never be toggled. */
+  @Operation(summary = "Toggle a créneau", description = "OPEN to BLOCKED and back. Booked slots refuse the change.")
   @PatchMapping("/doctor/me/slots/{id}/state") @Transactional
   Map<String,Object> setSlotState(@PathVariable long id,@Valid @RequestBody SlotState body,Authentication auth) {
     long doctor=actor(auth);
@@ -75,12 +84,14 @@ public class SchedulingController {
     care.audit(doctor,state.equals("BLOCKED")?"SLOT_MARKED_UNAVAILABLE":"SLOT_REOPENED","availability_slot",id);
     return Map.of("id",id,"state",state);
   }
+  @Operation(summary = "Remove an open slot", description = "Only OPEN slots can be removed; reserved slots require resolving the appointment.")
   @DeleteMapping("/doctor/me/slots/{id}") @Transactional void blockSlot(@PathVariable long id,Authentication auth) {
     long doctor=actor(auth);Map<String,Object> slot=care.one("select id,state from availability_slot where id=? and doctor_id=? for update",id,doctor);
     if(!"OPEN".equals(slot.get("state"))) throw new Conflict("Resolve the appointment before removing this slot");
     care.db().update("update availability_slot set state='BLOCKED',version=version+1 where id=?",id);care.audit(doctor,"SLOT_BLOCKED","availability_slot",id);
   }
   /** Batch drag-select state change: owner-scoped, booked slots skipped, single audited event. */
+  @Operation(summary = "Batch toggle créneaux", description = "Drag-select support. Ownership checked per slot, booked slots skipped, one audited event.")
   @PostMapping("/doctor/me/slots/batch-state") @Transactional
   Map<String,Object> batchState(@Valid @RequestBody BatchState body,Authentication auth) {
     long doctor=actor(auth);
@@ -107,9 +118,11 @@ public class SchedulingController {
     if(!updated.isEmpty()) care.audit(doctor,"SLOT_BATCH_"+(state.equals("BLOCKED")?"BLOCKED":"OPENED"),"availability_slot",updated.get(0));
     return java.util.Map.of("updated",updated,"skipped",skipped);
   }
+  @Operation(summary = "Decide an appointment", description = "Confirm, decline or propose another slot.")
   @PatchMapping("/doctor/me/appointments/{id}") @Transactional Map<String,Object> doctorDecision(@PathVariable long id,@Valid @RequestBody Decision body,Authentication auth) {
     return transition(id,body,actor(auth),true);
   }
+  @Operation(summary = "Patient appointment decision", description = "Accept a proposed slot or cancel.")
   @PatchMapping("/patient/me/appointments/{id}") @Transactional Map<String,Object> patientDecision(@PathVariable long id,@Valid @RequestBody Decision body,Authentication auth) {
     return transition(id,body,actor(auth),false);
   }

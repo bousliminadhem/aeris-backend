@@ -9,6 +9,8 @@ import org.springframework.web.bind.annotation.*;
 import static ai.aeris.api.common.ApiErrors.*;
 import ai.aeris.api.repository.CareRepository;
 import ai.aeris.api.dto.NoteTemplateDtos.TemplateInput;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 
 /**
  * Structured note templates. Organization templates (owner NULL) are shared and
@@ -16,9 +18,11 @@ import ai.aeris.api.dto.NoteTemplateDtos.TemplateInput;
  */
 @RestController
 @RequestMapping("/api/v1")
+@Tag(name = "14 · Clinical templates")
 public class NoteTemplateController {
   private final CareRepository care;
   NoteTemplateController(CareRepository care) { this.care = care; }
+  @Operation(summary = "List note templates", description = "Personal and shared templates for the organization.")
   @GetMapping("/doctor/me/note-templates")
   List<Map<String,Object>> list(@RequestParam(required=false) String visitType,Authentication auth) {
     long doctor = care.actor(auth);
@@ -32,6 +36,7 @@ public class NoteTemplateController {
     return care.db().queryForList(sql + " order by shared desc, t.title", organizationId, doctor);
   }
 
+  @Operation(summary = "Create a note template", description = "Title, visit type and body; optionally shared.")
   @PostMapping("/doctor/me/note-templates") @Transactional
   Map<String,Object> create(@Valid @RequestBody TemplateInput input,Authentication auth) {
     long doctor = care.actor(auth);
@@ -42,6 +47,7 @@ public class NoteTemplateController {
     return Map.of("id",id);
   }
 
+  @Operation(summary = "Edit a note template", description = "Author-owned templates only.")
   @PatchMapping("/doctor/me/note-templates/{id}") @Transactional
   Map<String,Object> edit(@PathVariable long id,@Valid @RequestBody TemplateInput input,Authentication auth) {
     long doctor = care.actor(auth);
@@ -51,6 +57,7 @@ public class NoteTemplateController {
     return Map.of("id",id);
   }
 
+  @Operation(summary = "Delete a note template", description = "Author-owned templates only.")
   @DeleteMapping("/doctor/me/note-templates/{id}") @Transactional
   void delete(@PathVariable long id,Authentication auth) {
     long doctor = care.actor(auth);

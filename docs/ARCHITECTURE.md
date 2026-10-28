@@ -278,3 +278,46 @@ Troubleshooting:
 | 429 on login | throttle lock (5 failures / 15 min) | wait, or clear `auth_throttle` (dev) |
 | 503 from `/assistant` | `AERIS_LLM_API_KEY` missing | source `local-env.ps1`, restart |
 | Flyway checksum error | an applied migration was edited | restore the file; never edit applied migrations |
+
+---
+
+## 12. API documentation (OpenAPI 3 / Swagger)
+
+The live contract is generated from the code by **springdoc-openapi 3.2.0**
+(Spring Boot 4 compatible):
+
+| Surface | URL |
+|---|---|
+| Swagger UI | `http://127.0.0.1:8088/swagger-ui.html` |
+| OpenAPI JSON | `http://127.0.0.1:8088/v3/api-docs` |
+
+**Annotation policy** (enforced on every endpoint):
+
+- `@Tag` on each controller maps it to one of 14 functional groups
+  (account, encounters, clinical, availability, scheduling, patient, discovery,
+  nurse, admin, assistant, notifications, dev tools, templates, documents).
+- `@Operation(summary, description)` on **all 110 operations** — the summary is
+  user-facing; the description states scope, side effects, audit and the
+  business rules (limits, refusals, single-use codes).
+- Binary routes (PDF, CSV, HTML print) declare their media type with
+  `@ApiResponse(content = @Content(mediaType = ...))`.
+- The **bearer scheme** is declared once in `config/OpenApiConfig` and applied
+  globally; only login, register, refresh and the two password-reset routes
+  override it with `@SecurityRequirements` (public).
+- Swagger UI is **local-development only** (loopback bind, synthetic data) and is
+  permitted through the security chain by path.
+
+**Swagger verification.** `curl-pass.ps1` exercises all 95 checks with the real
+credentials: every route, every role, multipart uploads, PDFs, the assistant and
+the negative authorization matrix (403 cross-role, 404 out-of-scope, 400
+validation). Result of the recorded pass: **95 checks, 0 unexpected**.
+
+**Try-it-out flow:** `POST /auth/login` → copy `accessToken` → *Authorize* →
+paste the token → all role-gated endpoints work directly from the UI.
+
+## 13. Architecture decisions (continued)
+
+| # | Decision | Rationale |
+|---|---|---|
+| AD-8 | **springdoc 3.x for OpenAPI** (not the hand-maintained file alone). | The user-facing contract must never drift from the implementation. `openapi.yaml` remains the reviewable static snapshot. |
+| AD-9 | **Role violations are 403**, scope violations are 404. | A wrong role is an authorization failure; a missing/foreign object must not disclose existence. |

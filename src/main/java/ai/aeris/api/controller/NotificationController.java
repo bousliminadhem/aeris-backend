@@ -7,6 +7,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import static ai.aeris.api.common.ApiErrors.*;
 import ai.aeris.api.repository.CareRepository;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 
 /**
  * Backend-owned notification center. Notifications are created inside the
@@ -14,40 +16,47 @@ import ai.aeris.api.repository.CareRepository;
  * are read through role-scoped endpoints. Calm copy only.
  */
 @RestController
+@Tag(name = "12 · Notifications, templates & digest")
 public class NotificationController {
   private final CareRepository care;
   NotificationController(CareRepository care) { this.care = care; }
 
+  @Operation(summary = "Patient notifications", description = "Backend-owned, calm copy; newest first.")
   @GetMapping("/api/v1/patient/me/notifications")
   Map<String,Object> patientNotifications(Authentication auth) {
     long patient = care.actor(auth);
     return box(patient);
   }
 
+  @Operation(summary = "Doctor notifications", description = "Backend-owned notifications for the caller.")
   @GetMapping("/api/v1/doctor/me/notifications")
   Map<String,Object> doctorNotifications(Authentication auth) {
     long doctor = care.actor(auth);
     return box(doctor);
   }
 
+  @Operation(summary = "Mark a patient notification read", description = "Own notifications only.")
   @PatchMapping("/api/v1/patient/me/notifications/{id}/read") @Transactional
   Map<String,Object> patientMarkRead(@PathVariable long id,Authentication auth) {
     long patient = care.actor(auth);
     return markRead(id, patient);
   }
 
+  @Operation(summary = "Mark a doctor notification read", description = "Own notifications only.")
   @PatchMapping("/api/v1/doctor/me/notifications/{id}/read") @Transactional
   Map<String,Object> doctorMarkRead(@PathVariable long id,Authentication auth) {
     long doctor = care.actor(auth);
     return markRead(id, doctor);
   }
 
+  @Operation(summary = "Mark all patient notifications read", description = "Bulk update for the caller.")
   @PostMapping("/api/v1/patient/me/notifications/read-all") @Transactional
   Map<String,Object> patientReadAll(Authentication auth) {
     long patient = care.actor(auth);
     return readAll(patient);
   }
 
+  @Operation(summary = "Mark all doctor notifications read", description = "Bulk update for the caller.")
   @PostMapping("/api/v1/doctor/me/notifications/read-all") @Transactional
   Map<String,Object> doctorReadAll(Authentication auth) {
     long doctor = care.actor(auth);

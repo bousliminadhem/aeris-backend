@@ -11,6 +11,8 @@ import static ai.aeris.api.common.ApiErrors.*;
 import ai.aeris.api.repository.CareRepository;
 import ai.aeris.api.dto.PatientContextDtos.EditInput;
 import ai.aeris.api.dto.PatientContextDtos.EntryInput;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 
 /**
  * Patient-authored background context (the "fiche"): allergies, medications, conditions,
@@ -19,11 +21,13 @@ import ai.aeris.api.dto.PatientContextDtos.EntryInput;
  */
 @RestController
 @RequestMapping("/api/v1")
+@Tag(name = "07 · Patient portal")
 public class PatientContextController {
   static final Set<String> CATEGORIES = Set.of("ALLERGY","MEDICATION","CONDITION","SURGERY_HISTORY","FAMILY_HISTORY","SMOKING","QUESTION","CONCERN");
   private static final Set<String> STATUSES = Set.of("ACTIVE","RESOLVED","RETRACTED");
   private final CareRepository care;
   PatientContextController(CareRepository care) { this.care = care; }
+  @Operation(summary = "My background context", description = "Allergies, conditions and medications entered by the patient.")
   @GetMapping("/patient/me/context")
   List<Map<String,Object>> mine(Authentication auth) {
     long patient = care.actor(auth);
@@ -31,6 +35,7 @@ public class PatientContextController {
     return care.db().queryForList("select c.id,c.category,c.label,c.detail,c.status,c.entered_by_role,c.version,date_format(c.recorded_at,'%Y-%m-%dT%TZ') as recorded_at,date_format(c.updated_at,'%Y-%m-%dT%TZ') as updated_at from patient_context_entry c where c.patient_id=? and c.status<>'RETRACTED' order by c.recorded_at desc",patient);
   }
 
+  @Operation(summary = "Add background context", description = "Patient-entered; visible to the care team.")
   @PostMapping("/patient/me/context") @Transactional
   Map<String,Object> add(@Valid @RequestBody EntryInput input,Authentication auth) {
     long patient = care.actor(auth);
@@ -42,6 +47,7 @@ public class PatientContextController {
     return Map.of("id",id,"status","ACTIVE");
   }
 
+  @Operation(summary = "Edit background context", description = "Own entries only; versioned.")
   @PatchMapping("/patient/me/context/{id}") @Transactional
   Map<String,Object> edit(@PathVariable long id,@Valid @RequestBody EditInput input,Authentication auth) {
     long patient = care.actor(auth);
@@ -56,6 +62,7 @@ public class PatientContextController {
     return Map.of("id",id,"status",status);
   }
 
+  @Operation(summary = "Retract background context", description = "Soft retraction; own entries only.")
   @DeleteMapping("/patient/me/context/{id}") @Transactional
   void retract(@PathVariable long id,Authentication auth) {
     long patient = care.actor(auth);

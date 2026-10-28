@@ -16,6 +16,10 @@ import ai.aeris.api.service.ChartAssembler;
 import ai.aeris.api.service.GroundedContext;
 import ai.aeris.api.service.LlmService;
 import ai.aeris.api.service.PdfService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
 
 /**
  * Branded medical PDF documents, rendered from real records only:
@@ -25,6 +29,7 @@ import ai.aeris.api.service.PdfService;
  * Every export is audited and assignment-checked.
  */
 @RestController
+@Tag(name = "06 · Doctor — patients & documents")
 public class PdfDocumentController {
   private final CareRepository care;
   private final PdfService pdf;
@@ -83,6 +88,7 @@ public class PdfDocumentController {
 
   // ————— 1. Full patient fiche —————
 
+  @Operation(summary = "Patient fiche (PDF)", description = "Branded A4 longitudinal fiche. AI narrative is grounded or explicitly unavailable; never invented.", responses = @ApiResponse(responseCode = "200", description = "Binary document", content = @Content(mediaType = "application/pdf")))
   @GetMapping("/api/v1/doctor/me/patients/{id}/fiche.pdf")
   ResponseEntity<byte[]> fichePdf(@PathVariable long id, Authentication auth) {
     long doctor = care.actor(auth);
@@ -150,6 +156,7 @@ public class PdfDocumentController {
 
   // ————— 2. Per-encounter diagnostic document —————
 
+  @Operation(summary = "Diagnostic document (PDF)", description = "Encounter bundle with vitals, flags, diagnoses and plan. Assigned only.", responses = @ApiResponse(responseCode = "200", description = "Binary document", content = @Content(mediaType = "application/pdf")))
   @GetMapping("/api/v1/doctor/me/encounters/{id}/diagnostic.pdf")
   ResponseEntity<byte[]> diagnosticPdf(@PathVariable long id, Authentication auth) {
     long doctor = care.actor(auth);
@@ -235,12 +242,14 @@ public class PdfDocumentController {
 
   // ————— 3. Patient educational report (symptom guide) —————
 
+  @Operation(summary = "Shared report (PDF, doctor)", description = "Doctor-side rendering of a shared patient report.", responses = @ApiResponse(responseCode = "200", description = "Binary document", content = @Content(mediaType = "application/pdf")))
   @GetMapping("/api/v1/doctor/me/patient-reports/{id}/report.pdf")
   ResponseEntity<byte[]> sharedReportPdf(@PathVariable long id, Authentication auth) {
     long doctor = care.actor(auth);
     return sharedReportPdfFor(doctor, id, true);
   }
 
+  @Operation(summary = "My report (PDF, patient)", description = "Own report only.", responses = @ApiResponse(responseCode = "200", description = "Binary document", content = @Content(mediaType = "application/pdf")))
   @GetMapping("/api/v1/patient/me/reports/{id}/report.pdf")
   ResponseEntity<byte[]> myReportPdf(@PathVariable long id, Authentication auth) {
     long patient = care.actor(auth);

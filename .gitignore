@@ -35,3 +35,5 @@ build/
 local-env.ps1
 
 storage/
+
+curl-pass-results.csv

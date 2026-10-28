@@ -20,6 +20,8 @@ import static ai.aeris.api.common.ApiErrors.*;
 import ai.aeris.api.repository.CareRepository;
 import ai.aeris.api.repository.EvidenceStore;
 import ai.aeris.api.dto.ProfileSetupDtos.PublishInput;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 
 /**
  * Profile onboarding: completeness checklist per role (admin has none — its
@@ -29,6 +31,7 @@ import ai.aeris.api.dto.ProfileSetupDtos.PublishInput;
  */
 @RestController
 @RequestMapping("/api/v1")
+@Tag(name = "01 · Authentication & account")
 public class ProfileSetupController {
   private static final Map<String,String> PATIENT_FIELDS = Map.of(
     "phone","Phone number","birth_date","Date of birth","emergency_contact_name","Emergency contact name",
@@ -44,6 +47,7 @@ public class ProfileSetupController {
       @Value("${aeris.media.avatar-max-bytes:6291456}") long avatarMaxBytes) {
     this.store = store; this.care = care; this.db = db; this.avatarMaxBytes = avatarMaxBytes;
   }
+  @Operation(summary = "Profile completeness", description = "Role-scoped checklist. Doctors also receive the count of active weekly availability rules.")
   @GetMapping("/account/me/completion")
   Map<String,Object> completion(Authentication auth) {
     long actor = care.actor(auth);
@@ -71,11 +75,12 @@ public class ProfileSetupController {
     return out;
   }
 
+  @Operation(summary = "Publish to the patient directory", description = "Doctors only; requires a complete checklist. Audited.")
   @PostMapping("/account/me/publish") @Transactional
   Map<String,Object> publish(@jakarta.validation.Valid @RequestBody PublishInput input,Authentication auth) {
     long doctor = care.actor(auth);
     String role = (String) care.one("select role from app_user where id=?",doctor).get("role");
-    if (!role.equals("DOCTOR")) throw new BadRequest("Only clinician profiles can be published to the directory");
+    if (!role.equals("DOCTOR")) throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN, "Only clinician profiles can be published to the directory");
     if (input.accepting()) {
       Map<String,Object> completion = completion(auth);
       if (!((Boolean) completion.get("complete"))) throw new Conflict("Finish the profile checklist before publishing");
@@ -85,6 +90,7 @@ public class ProfileSetupController {
     return Map.of("accepting",input.accepting());
   }
 
+  @Operation(summary = "Upload a profile picture", description = "multipart/form-data; JPEG, PNG or WebP up to 8 MB. Replaces the previous file.")
   @PostMapping(value="/account/me/avatar",consumes=MediaType.MULTIPART_FORM_DATA_VALUE) @Transactional
   Map<String,Object> avatar(@RequestPart("file") MultipartFile file,Authentication auth) throws IOException {
     long actor = care.actor(auth);
@@ -101,6 +107,7 @@ public class ProfileSetupController {
     return Map.of("avatar",true);
   }
 
+  @Operation(summary = "Remove my profile picture", description = "Deletes the stored file and clears the reference.")
   @DeleteMapping("/account/me/avatar") @Transactional
   void removeAvatar(Authentication auth) throws IOException {
     long actor = care.actor(auth);
@@ -111,6 +118,7 @@ public class ProfileSetupController {
     care.audit(actor,"AVATAR_REMOVED","app_user",actor);
   }
 
+  @Operation(summary = "Read a profile picture", description = "Same organization only; returned inline with the stored content type.")
   @GetMapping("/account/avatar/{userId}")
   ResponseEntity<FileSystemResource> avatar(@PathVariable long userId,Authentication auth) {
     long actor = care.actor(auth);

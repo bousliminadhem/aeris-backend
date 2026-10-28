@@ -181,3 +181,13 @@ All PDFs embed the brand fonts, carry page numbers, and label AI text as
 - Patients see released content only; raw probabilities/fusion never surface.
 - No fabricated AI output: missing model → explicit unavailable state.
 - Migrations additive only; next number V16.
+
+---
+
+## 10. Machine-verifiable contract
+
+Swagger UI (`/swagger-ui.html`) documents every operation with a summary and a
+behavioural description, grouped into 14 tags, with bearer authorization wired
+for try-it-out. The endpoint inventory in section 1–8 is mirrored by the live
+OpenAPI JSON at `/v3/api-docs`; `curl-pass.ps1` executes all of them against
+the running API and fails loudly if any status differs from the expected one.

@@ -13,6 +13,8 @@ import ai.aeris.api.service.AvailabilityService;
 import ai.aeris.api.dto.AvailabilityDtos.RuleEdit;
 import ai.aeris.api.dto.AvailabilityDtos.RuleInput;
 import ai.aeris.api.dto.AvailabilityDtos.UnavailabilityInput;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 
 /**
  * Doctor-managed availability: weekly rules, unavailability periods, and the
@@ -21,10 +23,12 @@ import ai.aeris.api.dto.AvailabilityDtos.UnavailabilityInput;
  */
 @RestController
 @RequestMapping("/api/v1")
+@Tag(name = "04 · Doctor — availability")
 public class AvailabilityController {
   private final CareRepository care;
   private final AvailabilityService availability;
   AvailabilityController(CareRepository care, AvailabilityService availability) { this.care = care; this.availability = availability; }
+  @Operation(summary = "Calendar day view", description = "Returns the créneaux for one date with booked patient/status, so the doctor can toggle availability.")
   @GetMapping("/doctor/me/availability/day")
   Map<String,Object> day(@RequestParam(required=false) String date,Authentication auth) {
     long doctor = care.actor(auth);
@@ -46,6 +50,7 @@ public class AvailabilityController {
     return out;
   }
 
+  @Operation(summary = "Availability board", description = "Weekly rules, unavailability periods and the generated horizon of slots.")
   @GetMapping("/doctor/me/availability")
   Map<String,Object> board(Authentication auth) {
     long doctor = care.actor(auth);
@@ -62,6 +67,7 @@ public class AvailabilityController {
     return out;
   }
 
+  @Operation(summary = "Create a weekly rule", description = "Idempotent hourly generation materializes slots for the next 28 days.")
   @PostMapping("/doctor/me/availability/rules") @Transactional
   Map<String,Object> addRule(@Valid @RequestBody RuleInput input, Authentication auth) {
     long doctor = care.actor(auth);
@@ -76,6 +82,7 @@ public class AvailabilityController {
     return Map.of("id", id, "generated", generated);
   }
 
+  @Operation(summary = "Edit a weekly rule", description = "Versioned update; future generation follows the new rule.")
   @PatchMapping("/doctor/me/availability/rules/{id}") @Transactional
   Map<String,Object> editRule(@PathVariable long id, @RequestBody RuleEdit input, Authentication auth) {
     long doctor = care.actor(auth);
@@ -94,6 +101,7 @@ public class AvailabilityController {
     return Map.of("id", id, "generated", generated);
   }
 
+  @Operation(summary = "Delete a weekly rule", description = "Stops future generation; existing slots are preserved.")
   @DeleteMapping("/doctor/me/availability/rules/{id}") @Transactional
   void deleteRule(@PathVariable long id, Authentication auth) {
     long doctor = care.actor(auth);
@@ -102,6 +110,7 @@ public class AvailabilityController {
     care.audit(doctor, "AVAILABILITY_RULE_DELETED", "availability_rule", id);
   }
 
+  @Operation(summary = "Block a period", description = "Creates an unavailability window that removes conflicts from the calendar.")
   @PostMapping("/doctor/me/availability/unavailability") @Transactional
   Map<String,Object> addUnavailability(@Valid @RequestBody UnavailabilityInput input, Authentication auth) {
     long doctor = care.actor(auth);
@@ -116,6 +125,7 @@ public class AvailabilityController {
     return Map.of("id", id, "blockedSlots", blocked);
   }
 
+  @Operation(summary = "Remove an unavailability period", description = "Future generation may refill the period.")
   @DeleteMapping("/doctor/me/availability/unavailability/{id}") @Transactional
   Map<String,Object> deleteUnavailability(@PathVariable long id, Authentication auth) {
     long doctor = care.actor(auth);

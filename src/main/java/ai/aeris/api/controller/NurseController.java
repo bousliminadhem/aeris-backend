@@ -22,6 +22,8 @@ import ai.aeris.api.service.ChartAssembler;
 import ai.aeris.api.dto.NurseDtos.IntakeInput;
 import ai.aeris.api.dto.NurseDtos.VitalInput;
 import ai.aeris.api.dto.EvidenceDtos.AttachResponse;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 
 /**
  * Nursing workspace: assigned-patient chart read, emergency intake, vitals entry
@@ -30,6 +32,7 @@ import ai.aeris.api.dto.EvidenceDtos.AttachResponse;
  */
 @RestController
 @RequestMapping("/api/v1")
+@Tag(name = "09 · Nurse")
 public class NurseController {
   private final CareRepository care;
   private final EvidenceController evidence;
@@ -42,6 +45,7 @@ public class NurseController {
       + "join nurse_patient_assignment n on n.patient_id=e.patient_id where e.id=? and n.nurse_id=?",id,nurse);
   }
 
+  @Operation(summary = "Nursing encounter list", description = "Nurse-assigned encounters only.")
   @GetMapping("/nurse/me/encounters")
   List<Map<String,Object>> list(@RequestParam(required=false) String status,Authentication auth) {
     long nurse = care.actor(auth);
@@ -58,6 +62,7 @@ public class NurseController {
       + "from encounter e join app_user u on u.id=e.patient_id join patient_profile p on p.user_id=e.patient_id where " + where + " order by e.occurred_at desc, e.id desc limit ?", args.toArray());
   }
 
+  @Operation(summary = "Nursing encounter view", description = "Read-only chart for an assigned encounter.")
   @GetMapping("/nurse/me/encounters/{id}")
   Map<String,Object> chart(@PathVariable long id,Authentication auth) {
     long nurse = care.actor(auth);
@@ -66,6 +71,7 @@ public class NurseController {
     return chart.chartFor(encounter);
   }
 
+  @Operation(summary = "Register an encounter", description = "Intake fields only; nurses cannot diagnose or prescribe.")
   @PostMapping("/nurse/me/encounters") @Transactional
   Map<String,Object> intake(@Valid @RequestBody IntakeInput input,Authentication auth) {
     long nurse = care.actor(auth);
@@ -83,6 +89,7 @@ public class NurseController {
     return Map.of("id",id,"status","OPEN");
   }
 
+  @Operation(summary = "Record vitals (nursing)", description = "Same vital rules and flags as the doctor path.")
   @PostMapping("/nurse/me/encounters/{id}/vitals") @Transactional
   Map<String,Object> addVital(@PathVariable long id,@Valid @RequestBody VitalInput input,Authentication auth) {
     long nurse = care.actor(auth);
@@ -104,6 +111,7 @@ public class NurseController {
     return Map.of("id",rowId,"type",vital.type(),"unit",vital.unit());
   }
 
+  @Operation(summary = "Attach audio (nursing)", description = "Delegates to the shared evidence pipeline.")
   @PostMapping(value="/nurse/me/encounters/{id}/audio", consumes="multipart/form-data") @Transactional
   AttachResponse uploadAudio(@PathVariable long id,@RequestPart("file") MultipartFile file,
       @RequestParam(defaultValue="AUSCULTATION") String kind,@RequestParam(required=false) String recordedAt,
@@ -114,6 +122,7 @@ public class NurseController {
     return evidence.attachAudio(encounter,nurse,file,kind,recordedAt,bodyLocation,durationSeconds,note);
   }
 
+  @Operation(summary = "Read evidence (nursing)", description = "Scope-checked stream for assigned encounters.")
   @GetMapping("/nurse/me/media/{resource}/{id}")
   ResponseEntity<org.springframework.core.io.FileSystemResource> download(@PathVariable String resource,@PathVariable long id,Authentication auth) {
     long nurse = care.actor(auth);

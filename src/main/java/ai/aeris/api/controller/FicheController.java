@@ -9,6 +9,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import ai.aeris.api.common.ApiErrors;
 import ai.aeris.api.repository.CareRepository;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 
 /**
  * Clinician view of the patient fiche: demographics, background context (patient- and
@@ -16,10 +18,12 @@ import ai.aeris.api.repository.CareRepository;
  */
 @RestController
 @RequestMapping("/api/v1")
+@Tag(name = "06 · Doctor — patients & documents")
 public class FicheController {
   private final CareRepository care;
   FicheController(CareRepository care) { this.care = care; }
 
+  @Operation(summary = "Longitudinal patient fiche", description = "Assigned patients only: context, vitals, shared reports and encounter history.")
   @GetMapping("/doctor/me/patients/{id}")
   Map<String,Object> fiche(@PathVariable long id, Authentication auth) {
     long doctor = care.actor(auth);
@@ -45,6 +49,7 @@ public class FicheController {
     return out;
   }
 
+  @Operation(summary = "Patient roster", description = "Patients assigned to the caller.")
   @GetMapping("/doctor/me/patients")
   List<Map<String,Object>> roster(@org.springframework.web.bind.annotation.RequestParam(required=false) String q, Authentication auth) {
     long doctor = care.actor(auth);
