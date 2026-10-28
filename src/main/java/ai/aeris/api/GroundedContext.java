@@ -32,6 +32,7 @@ public class GroundedContext {
       packet.put("mode","QUEUE");
       packet.put("encountersText",text.toString());
       packet.put("citationIds",List.of("S1"));
+      packet.put("citations",citations);
       return packet;
     }
     Map<String,Object> encounter = care.assignedEncounter(encounterId,doctor);

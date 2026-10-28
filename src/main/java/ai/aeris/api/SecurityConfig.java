@@ -50,13 +50,15 @@ public class SecurityConfig {
           return new JwtAuthenticationToken(token, List.of(new SimpleGrantedAuthority("ROLE_"+row.get("role"))), (String)row.get("email"));
         })))
         .authorizeHttpRequests(auth -> auth
-            .requestMatchers("/actuator/health", "/error", "/api/v1/auth/login", "/api/v1/auth/register", "/api/v1/auth/refresh", "/api/v1/auth/logout").permitAll()
-            .requestMatchers("/api/v1/account/**").authenticated()
+    .requestMatchers("/actuator/health", "/error", "/api/v1/auth/login", "/api/v1/auth/register", "/api/v1/auth/refresh", "/api/v1/auth/logout").permitAll()
+    .requestMatchers("/api/v1/account/me/**", "/api/v1/account/avatar/*").authenticated()
+    .requestMatchers("/api/v1/account/password-reset", "/api/v1/account/password-confirm").permitAll()
             .requestMatchers(HttpMethod.GET, "/api/v1/doctors/**").hasAnyRole("PATIENT", "DOCTOR")
             .requestMatchers("/api/v1/patient/**").hasRole("PATIENT")
             .requestMatchers("/api/v1/doctor/**").hasRole("DOCTOR")
             .requestMatchers("/api/v1/nurse/**").hasRole("NURSE")
             .requestMatchers("/api/v1/admin/**").hasRole("ADMIN")
+    .requestMatchers("/api/v1/dev/**").hasRole("ADMIN")
             .anyRequest().denyAll())
         .build();
   }

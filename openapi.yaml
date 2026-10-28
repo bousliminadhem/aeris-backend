@@ -307,3 +307,70 @@ components:
       responses:
         "200": { description: text/html print view }
         "404": { description: Not the owner (non-disclosing) }
+
+  # ——— Grounded assistants (V13) ———
+  /api/v1/doctor/me/assistant:
+    post:
+      summary: Grounded clinical assistant over assigned encounters (citations; 12 req/min/user)
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [message], properties: { encounterId: { type: integer }, message: { type: string } } } } } }
+      responses: { "200": { description: Answer + citations + model }, "429": { description: Rate limited } }
+  /api/v1/doctor/me/encounters/{id}/brief:
+    post:
+      summary: Pre-review brief (snapshot/signals/gaps/neutral next step)
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses: { "200": { description: Brief }, "404": { description: Not assigned } }
+  /api/v1/patient/me/assistant:
+    post:
+      summary: Patient companion (released content only; hard refusals on dosing/diagnosis)
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [message], properties: { message: { type: string } } } } } }
+      responses: { "200": { description: Answer }, "429": { description: Rate limited } }
+  /api/v1/admin/me/assistant:
+    post:
+      summary: Admin ops assistant (organization counters only)
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [message], properties: { message: { type: string } } } } } }
+      responses: { "200": { description: Answer } }
+  # ——— Branded PDF exports ———
+  /api/v1/doctor/me/patients/{id}/fiche.pdf:
+    get: { summary: Longitudinal patient fiche (LLM narrative + clinician-review tag), parameters: [{ $ref: "#/components/parameters/Id" }], responses: { "200": { description: application/pdf } } }
+  /api/v1/doctor/me/encounters/{id}/diagnostic.pdf:
+    get: { summary: Diagnostic bundle PDF, parameters: [{ $ref: "#/components/parameters/Id" }], responses: { "200": { description: application/pdf } } }
+  /api/v1/doctor/me/patient-reports/{id}/report.pdf:
+    get: { summary: Patient report PDF (doctor side), parameters: [{ $ref: "#/components/parameters/Id" }], responses: { "200": { description: application/pdf } } }
+  /api/v1/patient/me/reports/{id}/report.pdf:
+    get: { summary: Own report PDF (patient side), parameters: [{ $ref: "#/components/parameters/Id" }], responses: { "200": { description: application/pdf } } }
+  # ——— Onboarding / profile setup (V14) ———
+  /api/v1/account/me/completion:
+    get: { summary: Role-scoped profile completeness checklist (admin exempt; doctors get rules count) , responses: { "200": { description: role, complete, missing[], avatar, rules? } } }
+  /api/v1/account/me/publish:
+    post: { summary: Doctor publish/unpublish in directory (complete profile required to publish), responses: { "200": { description: accepting }, "409": { description: checklist incomplete } } }
+  /api/v1/account/me/avatar:
+    post:
+      summary: Upload profile picture (JPEG/PNG/WebP <= 8 MB; replaces old)
+      requestBody: { required: true, content: { multipart/form-data: { schema: { type: object, properties: { file: { type: string, format: binary } } } } } }
+      responses: { "200": { description: Stored }, "400": { description: Unsupported } }
+    delete: { summary: Remove profile picture, responses: { "200": { description: Removed } } }
+  /api/v1/account/avatar/{userId}:
+    get: { summary: Read profile picture inline (same organization), parameters: [{ $ref: "#/components/parameters/Id" }], responses: { "200": { description: image bytes }, "404": { description: none / cross-org } } }
+  # ——— Password reset (V15) ———
+  /api/v1/account/password-reset:
+    post: { summary: Request reset code (enumeration-safe; 3/hour; 30-minute one-time code; delivered to local outbox), security: [], requestBody: { required: true, content: { application/json: { schema: { type: object, required: [email], properties: { email: { type: string } } } } } }, responses: { "200": { description: Always {status:sent} } } }
+  /api/v1/account/password-confirm:
+    post: { summary: Complete reset (bumps token_version; all sessions signed out), security: [], requestBody: { required: true, content: { application/json: { schema: { type: object, required: [email, token, newPassword], properties: { email: { type: string }, token: { type: string }, newPassword: { type: string } } } } } }, responses: { "200": { description: changed }, "400": { description: invalid/expired code } } }
+  /api/v1/dev/outbox:
+    get: { summary: "[aeris.dev-tools=true, ADMIN only] Local prototype outbox (no SMTP yet)", parameters: [{ name: email, in: query, schema: { type: string } }], responses: { "200": { description: rows }, "404": { description: dev tools disabled } } }
+  # ——— Availability addons ———
+  /api/v1/doctor/me/availability/day:
+    get: { summary: One calendar day of créneaux with booked patient/status, parameters: [{ name: date, in: query, required: false, schema: { type: string, format: date } }], responses: { "200": { description: date + slots[] } } }
+  /api/v1/doctor/me/slots/{id}/state:
+    patch:
+      summary: Toggle créneau OPEN<->BLOCKED (booked slots refuse)
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [state], properties: { state: { type: string, enum: [OPEN, BLOCKED] } } } } } }
+      responses: { "200": { description: Toggled }, "409": { description: Already / booked } }
+  /api/v1/doctor/me/slots/batch-state:
+    post: { summary: Batch drag-select state change (owned only; booked skipped; one audited event), requestBody: { required: true, content: { application/json: { schema: { type: object, required: [ids, state] } } } }, responses: { "200": { description: updated[] + skipped[] } } }
+  # ——— Care discovery (V12) ———
+  /api/v1/doctors/me/directory:
+    get: { summary: Published directory (distance/rating/next_available/open_week), responses: { "200": { description: rows } } }
+  /api/v1/doctors/{id}/details:
+    get: { summary: Doctor profile + reviews + next slots, parameters: [{ $ref: "#/components/parameters/Id" }], responses: { "200": { description: details }, "404": { description: cross-org } } }
