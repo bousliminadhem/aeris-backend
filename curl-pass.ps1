@@ -200,6 +200,7 @@ $records = Invoke-RestMethod -Uri "$Base/api/v1/patient/me/records" -Headers @{ 
 if ($records.summaries.Count -gt 0) { Hit GET "/api/v1/patient/me/records/$($records.summaries[0].release_id)/print" $PT | Out-Null }
 
 Hit POST "/api/v1/account/me/publish" $DT @{ accepting = $false } | Out-Null
+Hit POST "/api/v1/account/me/publish" $DT @{ accepting = $true } | Out-Null
 # --- nurse ------------------------------------------------------------------
 Hit GET "/api/v1/nurse/me/encounters" $NT | Out-Null
 $intake = Invoke-RestMethod -Method Post -Uri "$Base/api/v1/nurse/me/encounters" -Headers @{ Authorization="Bearer $NT" } -ContentType "application/json" -Body (@{ patientId=$patientId; visitType="CONSULTATION"; chiefComplaint="Nurse intake via curl" } | ConvertTo-Json)
@@ -221,6 +222,18 @@ Hit GET "/api/v1/admin/specialties" $AT | Out-Null
 $spec = Invoke-RestMethod -Method Post -Uri "$Base/api/v1/admin/specialties" -Headers @{ Authorization="Bearer $AT" } -ContentType "application/json" -Body (@{ name="Curl specialty $suffix" } | ConvertTo-Json)
 Hit DELETE "/api/v1/admin/specialties/$($spec.id)" $AT | Out-Null
 Hit GET "/api/v1/dev/outbox" $AT | Out-Null
+# --- guideline corpus + note entities (NLP/RAG data surfaces) ---------------
+$corpus = Invoke-RestMethod -Method Post -Uri "$Base/api/v1/admin/guidelines" -Headers @{ Authorization="Bearer $AT" } -ContentType "application/json" -Body (@{ title="Curl corpus $suffix"; publisher="Internal"; publicationYear=2026; licence="synthetic"; status="DRAFT" } | ConvertTo-Json)
+$results.Add([pscustomobject]@{ Method="POST"; Path="/api/v1/admin/guidelines"; Status=200; Ok=$true; Expect="2xx"; Bytes=0; Type="application/json"; Note="doc $($corpus.id)" })
+Hit GET "/api/v1/admin/guidelines" $AT | Out-Null
+Hit POST "/api/v1/admin/guidelines/$($corpus.id)/import" $AT @{ text="1. Assessment`n`nRecord SpO2 and respiratory rate at triage.`n`n2. Escalation`n`nPersistent hypoxaemia despite oxygen should trigger senior review." } | Out-Null
+Hit GET "/api/v1/admin/guidelines/$($corpus.id)/chunks" $AT | Out-Null
+Hit PATCH "/api/v1/admin/guidelines/$($corpus.id)" $AT @{ status="APPROVED" } | Out-Null
+$note = Invoke-RestMethod -Method Post -Uri "$Base/api/v1/doctor/me/encounters/1/notes" -Headers @{ Authorization="Bearer $DT" } -ContentType "application/json" -Body (@{ body="Curl entity note: dyspnoea on exertion, no aspirin allergy." } | ConvertTo-Json)
+Hit POST "/api/v1/doctor/me/notes/$($note.id)/entities" $DT @{ modelVersion="curl-v1"; entities=@(@{ type="SYMPTOM"; text="dyspnoea"; negation=$false; uncertainty=$false; temporality="present"; section="HPI" },@{ type="MEDICATION"; text="aspirin"; negation=$true; section="MEDS" }) } | Out-Null
+Hit GET "/api/v1/doctor/me/notes/$($note.id)/entities" $DT | Out-Null
+Hit GET "/api/v1/doctor/me/encounters/1/entities" $DT | Out-Null
+Hit DELETE "/api/v1/admin/guidelines/$($corpus.id)" $AT | Out-Null
 # --- assistant (one call per persona; model may be slow) --------------------
 Hit POST "/api/v1/doctor/me/assistant" $DT @{ message="Which patients in my queue need review most?" } "application/json" "2xx-or-429" | Out-Null
 Hit POST "/api/v1/doctor/me/encounters/$encId/brief" $DT @{} "application/json" "2xx-or-429" | Out-Null

@@ -28,6 +28,7 @@ public class ChartAssembler {
     out.put("patientContext",db.queryForList("select c.id,c.category,c.label,c.detail,c.status,c.entered_by_role,c.version,date_format(c.recorded_at,'%Y-%m-%dT%TZ') as recorded_at from patient_context_entry c where c.patient_id=? and c.status<>'RETRACTED' order by c.recorded_at desc",patientId));
     out.put("events",db.queryForList("select ev.id,ev.event_type,ev.label,date_format(ev.happened_at,'%Y-%m-%dT%TZ') as happened_at,actor.display_name as actor_name from encounter_event ev left join app_user actor on actor.id=ev.actor_id where ev.encounter_id=? order by ev.happened_at desc limit 100",id));
     out.put("flags",db.queryForList("select f.id,f.flag_type,f.severity,f.message,f.rule_version,date_format(f.created_at,'%Y-%m-%dT%TZ') as created_at from observation_flag f where f.encounter_id=? order by f.created_at desc limit 20",id));
+    out.put("noteEntities",db.queryForList("select id,note_id,entity_type,text,normalized,negation,uncertainty,temporality,section,start_offset,end_offset,confidence,model_version from note_entity where encounter_id=? order by note_id,start_offset,id",id));
     return out;
   }
 }

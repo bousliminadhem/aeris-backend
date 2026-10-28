@@ -77,6 +77,7 @@ public class OpenApiConfig {
             new Tag().name("11 · Grounded assistant").description("Grounded LLM answers with citations"),
             new Tag().name("12 · Notifications & digest").description("Notification inbox and doctor digest"),
             new Tag().name("13 · Development tools").description("Local outbox for password reset (ADMIN only, dev-tools flag)"),
-            new Tag().name("14 · Clinical templates").description("Reusable note templates, personal or shared")));
+            new Tag().name("14 · Clinical templates").description("Reusable note templates, personal or shared"),
+            new Tag().name("15 · Guideline corpus (NLP / RAG)").description("Curated guideline documents, chunk storage and note entity extraction (worker write path)")));
   }
 }

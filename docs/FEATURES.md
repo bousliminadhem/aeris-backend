@@ -184,7 +184,24 @@ All PDFs embed the brand fonts, carry page numbers, and label AI text as
 
 ---
 
-## 10. Machine-verifiable contract
+## 10. Guideline corpus and note entities (V16, NLP/RAG data surfaces)
+
+The platform stores and curates; the AI engineer owns retrieval and generation.
+
+| Feature | Endpoint | Behaviour |
+|---|---|---|
+| List corpus | `GET /admin/guidelines` | Organization documents with lifecycle status and chunk counts |
+| Register document | `POST /admin/guidelines` | Title, publisher, year, edition, URL, licence → DRAFT/APPROVED |
+| Update / lifecycle | `PATCH /admin/guidelines/{id}` | Partial metadata update; DRAFT → APPROVED → RETIRED (audited) |
+| Delete document | `DELETE /admin/guidelines/{id}` | Removes document + chunks |
+| Import text | `POST /admin/guidelines/{id}/import` | Section-aware v1 chunker (400–800 estimated tokens, overlap), returns count |
+| Add chunk | `POST /admin/guidelines/{id}/chunks` | Explicit chunk for the research chunker (section, ordinal, strength) |
+| List / delete chunks | `GET …/chunks`, `DELETE /admin/guidelines/chunks/{chunkId}` | Preview, token count, hash |
+| Store entities | `POST /doctor/me/notes/{noteId}/entities` | Worker write path; idempotent per model version; doctor scope |
+| Read entities | `GET /doctor/me/notes/{noteId}/entities`, `GET /doctor/me/encounters/{id}/entities` | Negation, uncertainty, temporality, section, offsets |
+| Admin UI | `/admin/guidelines` | Register, import, approve, retire, inspect chunks |
+
+## 11. Machine-verifiable contract
 
 Swagger UI (`/swagger-ui.html`) documents every operation with a summary and a
 behavioural description, grouped into 14 tags, with bearer authorization wired

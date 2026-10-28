@@ -457,6 +457,15 @@ class ClinicalCoreTests {
 
   @SuppressWarnings("unchecked")
   private List<Map<String, Object>> patientDirectorySlots(String patientToken) {
+    // Directory visibility is a demo-state dependency: make the seeded doctor bookable deterministically.
+    if (doctorToken != null) {
+      rest.exchange("/api/v1/account/me", HttpMethod.PATCH, new HttpEntity<>(Map.of(
+        "displayName", "Dr. Elena Park", "professionalTitle", "Pulmonologist", "licenseNumber", "TEST-DEMO-1",
+        "publicBio", "Respiratory and emergency care.", "languages", "English", "locationLabel", "Aeris Clinic",
+        "clinicName", "Aeris Clinic", "city", "Tunis"), bearer(doctorToken)), Map.class);
+      rest.exchange("/api/v1/account/me/publish", HttpMethod.POST,
+        new HttpEntity<>(Map.of("accepting", true), bearer(doctorToken)), Map.class);
+    }
     String doctorDirectoryId = ((Number) ((Map<String, Object>) rest.exchange("/api/v1/doctors", HttpMethod.GET, new HttpEntity<>(bearer(patientToken)), List.class).getBody().stream()
       .filter(d -> "Dr. Elena Park".equals(((Map<String, Object>) d).get("name"))).findFirst().orElseThrow()).get("id")).toString();
     ResponseEntity<List> slots = rest.exchange("/api/v1/doctors/" + doctorDirectoryId + "/slots", HttpMethod.GET, new HttpEntity<>(bearer(patientToken)), List.class);
