@@ -1,10 +1,6 @@
 package ai.aeris.api.dto;
 
-import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
-import java.time.Instant;
-import java.util.List;
-import java.util.Map;
 
 /** Request payloads for Refill endpoints. */
 public final class RefillDtos {

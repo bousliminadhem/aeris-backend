@@ -2,14 +2,11 @@ package ai.aeris.api.domain;
 
 import ai.aeris.api.common.Json;
 
-import java.time.Instant;
-import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
-import ai.aeris.api.controller.EncounterController;
 import ai.aeris.api.repository.CareRepository;
 
 /**

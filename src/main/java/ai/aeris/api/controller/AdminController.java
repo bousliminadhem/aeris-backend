@@ -3,7 +3,6 @@ package ai.aeris.api.controller;
 import java.util.List;
 import java.util.Map;
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.NotBlank;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.Authentication;
