@@ -237,7 +237,11 @@ POST /api/v1/doctor/me/notes/{noteId}/entities
 Re-posting the same `modelVersion` replaces that version atomically (idempotent).
 Doctor scope is enforced; entities are advisory and shown with their model version.
 
-### 7.4 What to read before starting the RAG/NLP work
+### 7.4 What to read before starting the AI modules work
+
+- [`AI_MODULES_BRIEF.md`](AI_MODULES_BRIEF.md) — full brief for Vision CXR, NLP/RAG, heart disease, tabular ICU risk and serving/fusion: datasets, EDA, preprocessing, augmentation, model ladders, validation, deployment and notebook standards.
+
+### 7.5 What to read before starting the RAG/NLP work
 
 - `AI_WORK_PLAN.md` → “NLP/RAG module — verified spec summary” (pipeline,
   chunking, retrieval, prompt contract, evaluation, delta list).
