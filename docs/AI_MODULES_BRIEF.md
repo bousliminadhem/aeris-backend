@@ -282,6 +282,11 @@ card; service contract; no test-set tuning.
 
 ## 6. M4 — Tabular ICU risk (MIMIC-IV)
 
+> **Dedicated work plan:** [`TABULAR_ICU_RISK_REPORT.md`](TABULAR_ICU_RISK_REPORT.md)
+> (also `api/docs/TABULAR_ICU_RISK_REPORT.md`) — task definitions, cohort SQL,
+> leakage sentinels, feature catalogue, model ladder, validation, publication
+> analyses, deployment and phases R0–R8.
+
 ### 6.1 Access first
 MIMIC-IV 3.1 and MIMIC-IV-ED 2.2 require **CITI training + PhysioNet DUA**.
 Start this on day one; without it the module stays “unavailable”.

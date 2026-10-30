@@ -240,6 +240,7 @@ Doctor scope is enforced; entities are advisory and shown with their model versi
 ### 7.4 What to read before starting the AI modules work
 
 - [`AI_MODULES_BRIEF.md`](AI_MODULES_BRIEF.md) — full brief for Vision CXR, NLP/RAG, heart disease, tabular ICU risk and serving/fusion: datasets, EDA, preprocessing, augmentation, model ladders, validation, deployment and notebook standards.
+- [`TABULAR_ICU_RISK_REPORT.md`](TABULAR_ICU_RISK_REPORT.md) — dedicated MIMIC-IV ICU escalation / readmission work plan (cohort SQL, leakage tests, features, LightGBM, eICU external validation, shadow mode).
 
 ### 7.5 What to read before starting the RAG/NLP work
 
