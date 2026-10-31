@@ -62,6 +62,40 @@ two primary tasks.
 - No use of post-outcome information (see §4.4).
 - No synthetic labels presented as clinical validation.
 
+### 1.3 Dependencies — what this module needs (and does not)
+
+**It does not require the audio, vision or NLP modules.** The core model uses
+structured EHR data only: demographics, ED context, vitals, labs, oxygen
+support, comorbidities and utilisation history. Those come from MIMIC-IV and
+MIMIC-IV-ED, which are independent of every other AI workstream.
+
+| Dependency | Required? | Notes |
+|---|---|---|
+| MIMIC-IV + MIMIC-IV-ED credentialing (CITI + DUA) | **Yes** | The real blocker; start on day one |
+| eICU-CRD credentialing | For external validation | Later phase, same process |
+| Audio workstream | **No** | Only an optional fusion feature, after audio passes its own gate |
+| Vision CXR workstream | **No** | Only an optional fusion feature (CXR probability) |
+| NLP/RAG workstream | **No** | Cohort can be defined from ICD/chief complaint; notes are optional |
+| MLOps backbone (`/predict/risk`, registry, queue) | For integration | The research model can be built first; serving comes later |
+
+**You can start today, before data access is granted:**
+
+1. Create the `AI/TabularRisk/` repo from the phase template: pyproject,
+   configs, data contracts, manifests schema.
+2. Write the cohort SQL and the six leakage sentinels against the MIMIC schema
+   documentation and the public `mimic-code` concepts; unit-test them with
+   synthetic fixture tables.
+3. Define the feature catalogue and Pandera/Pydantic contracts; write the
+   `/predict/risk` request/response schema and contract tests.
+4. Complete CITI training and submit the DUA — this is the gating step.
+5. Draft the model card, TRIPOD+AI checklist and notebook templates.
+6. If the MIMIC demo extract is available under your credentialing, run the
+   whole pipeline end-to-end on it to debug joins and windows before full data.
+
+**What genuinely depends on other modules:** only the optional late-fusion
+extension (Level 3/5) and the production serving integration. Everything else
+in phases R0–R6 is self-contained.
+
 ---
 
 ## 2. Access and compliance (start on day one)
