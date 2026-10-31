@@ -468,6 +468,64 @@ Behaviour rules:
 
 ---
 
+### 10.3 Platform backlog (Spring + frontend) for this module
+
+The research model is not a product until the platform can run, store, review
+and display it. Full rules: `AI_MODULES_BRIEF.md` §8.
+
+**Backend (Spring) — tabular-specific**
+
+1. Shared AI backbone (V17): `model_version`, `ai_artifact`,
+   `clinician_review`, `fusion_result`; `ai_job` gains `input_hash`,
+   `idempotency_key`, `model_version_id` and full job states.
+2. `POST /doctor/me/encounters/{id}/ai/risk` — builds the **runtime feature
+   packet** from records the caller may read (age/sex, vitals aggregates at
+   1/6/24 h, observation flags, patient context, prior encounters), creates an
+   idempotent job, calls the worker with a scoped reference.
+3. `GET /doctor/me/encounters/{id}/results` — immutable result with model
+   version, calibrated risk, band, threshold, top factors, missing inputs,
+   quality flags and review state.
+4. `POST /doctor/me/results/{id}/review` — append accept/reject/comment with a
+   reason code; never overwrite.
+5. Admin registry: model version, stage, promoted/rollback, failed jobs.
+6. Audit, object scope, non-disclosing 404, idempotency, timeout/retry, dead
+   letter; no PHI in logs.
+
+**Runtime vs research feature profile (design explicitly)**
+
+MIMIC gives features AERIS will not always have at runtime (ED ESI, arrival
+mode, many labs, blood gas). Define a **runtime profile** (age, sex, vitals,
+oxygen support, context, prior visits) and require the worker to return
+`ABSTAINED` or `PARTIAL` when required features are missing. Never impute
+silently at the platform boundary without a quality flag.
+
+**Frontend (Next.js) — tabular-specific**
+
+1. Encounter → **Vitals** tab: risk band, calibrated probability (clinician
+   only), top 3–5 factors, missing inputs, model version + timestamp, review
+   state, disclaimer “Decision support only. Not a diagnosis.”
+2. Review drawer: accept / reject / comment + reason code; optimistic UI is not
+   allowed — refresh from the server response.
+3. States: no result yet, partial (missing features), stale (older than the
+   encounter), abstained, job failed (retry), unauthorized.
+4. Queue: optional “risk updated” banner; never silently reorder the queue.
+5. BFF allowlist + typed adapter; no fixture fallback; `aria-live` for async
+   results; keyboard + reduced-motion pass.
+6. Brand rules: Questrial/Urbanist/IBM Plex Mono, teal/ivory palette, 24 px
+   rhythm, no “AI workspace” sidebar item, risk bands not raw probabilities in
+   patient-facing views.
+
+**Definition of done for the integration**
+
+- [ ] End-to-end synthetic encounter: trigger → job → worker → signed callback
+      → immutable result → Vitals card → review → audit.
+- [ ] Failure paths: duplicate delivery, forged callback, stale result,
+      timeout, malformed payload, worker down, abstention.
+- [ ] Model card + thresholds linked from the admin console.
+- [ ] OpenAPI, curl pass and tests updated; frontend lint/build green.
+
+---
+
 ## 11. Work plan (phases and gates)
 
 | Phase | Deliverable | Gate |

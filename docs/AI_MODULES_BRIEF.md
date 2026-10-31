@@ -9,7 +9,7 @@ risk, Tabular ICU risk, and the serving/fusion layer that connects them.
 claims. No real-patient use.
 
 Read first: `MASTER_PLAN.md` → `AI_WORK_PLAN.md` → this brief. Then the
-per-module source documents listed in §11.
+per-module source documents listed in §12.
 
 ---
 
@@ -374,7 +374,178 @@ synthetic-label performance as clinical validation.
 
 ---
 
-## 8. Repository and phase template (mirror the audio repo)
+## 8. Platform integration — backend and frontend work
+
+**A model that passes its research gate is not a shipped feature.** Each module
+has two deliverables: the research repo (data/model/evidence) and the AERIS
+platform integration (Spring + MySQL + UI). Plan for both from day one.
+
+### 8.1 Who builds what
+
+| Deliverable | Owner |
+|---|---|
+| Research repo (data, features, training, evaluation, model card, worker) | AI engineer |
+| Database migration, job pipeline, signed ingestion, results/review APIs | Platform/backend owner |
+| Frontend result cards, review drawer, admin model registry | Platform/frontend owner |
+| Shared contract (JSON envelope, versions, thresholds, abstention) | Both, agreed in writing first |
+
+If one person does both, sequence it: research gate → contract freeze → backend →
+frontend → verification. Never let the UI ship before the backend can prove
+scope, audit and immutability.
+
+### 8.2 Backend work (Spring Boot)
+
+**Shared AI backbone (Stage S2), required by every module:**
+
+| Piece | What to build |
+|---|---|
+| `V17__ai_mlops.sql` | `model_version` (key, version, artifact hash, data manifest hash, metrics JSON, thresholds JSON, stage, promoted_at), `ai_artifact`, `clinician_review`, `fusion_result`; add `input_hash`, `idempotency_key` (unique), `model_version_id` to `ai_job`; widen status to QUEUED / RUNNING / COMPLETED / FAILED / ABSTAINED / DEAD_LETTER |
+| Job intake | A scoped action creates an idempotent `ai_job` in the same transaction as the triggering event; a transactional outbox publishes `{jobId, fileRef, task}` |
+| Worker client | HTTP client with service identity, timeout, bounded retry, circuit breaker; no clinical payload in logs |
+| Signed ingestion | Worker callback verifies job state + `input_hash`, rejects stale/duplicate/forged results, appends an immutable `ai_result`, writes audit |
+| Read API | `GET /doctor/me/encounters/{id}/results` (and patient equivalent where released) with model version, thresholds, quality flags, abstention |
+| Review API | `POST /doctor/me/results/{id}/review` — accept/reject/comment + reason code; append-only |
+| Registry | Admin endpoints for model versions, stage promotion/rollback, failed jobs |
+| Monitoring hooks | Job failure rate, latency, abstention rate, input drift fields |
+
+**Per-module endpoints to add on top of the backbone:**
+
+| Module | Spring endpoints | Worker endpoint |
+|---|---|---|
+| Vision CXR | `POST /doctor/me/encounters/{id}/ai/imaging`, `GET …/results` | `/predict/cxr` |
+| NLP extraction | `POST /doctor/me/notes/{noteId}/entities` (**already exists**), `GET …/entities` | `/extract/entities` |
+| RAG answer | `POST /doctor/me/assistant` (**exists**, add guideline citations when ready) | `/rag/answer` |
+| Tabular risk | `POST /doctor/me/encounters/{id}/ai/risk`, `GET …/results`, review | `/predict/risk` |
+| Heart risk | `POST /patient/me/ai/heart-risk` (patient) / `POST /doctor/me/patients/{id}/ai/heart-risk` | `/v1/heart-risk/predict` |
+| Audio | evidence upload (**exists**), `POST /doctor/me/encounters/{id}/ai/audio` | `/predict/audio` |
+| Fusion | `POST /doctor/me/encounters/{id}/ai/fusion` (internal), queue re-rank | `/fusion/score` |
+
+**Code placement:** add controllers under `controller/`, orchestration under
+`service/`, SQL under `repository/`, pure rules/types under `domain/`, request
+payloads under `dto/`, Spring beans under `config/`, auth rules under
+`security/`. Update `docs/FEATURES.md`, `docs/ARCHITECTURE.md`, `openapi.yaml`,
+and `curl-pass.ps1` in the same change.
+
+**Backend compliance rules (hard requirements):**
+
+1. **Spring is the only authority.** The worker, the BFF and prompts never
+   decide scope; every read/write re-checks the object against current DB state.
+2. **Non-disclosing 404** for any out-of-scope object; wrong role is **403**.
+3. **Audit every mutation** in the same transaction (`audit_event`, plus
+   `encounter_event` for clinical actions).
+4. **AI results are immutable.** Reviews are appended; nothing overwrites a
+   stored prediction.
+5. **Minimal worker input.** Send scoped references/hashes, not bulk PHI; log
+   no clinical payloads.
+6. **Signed service identity**; reject forged, stale and duplicate callbacks.
+7. **Idempotency key** unique per (feature, encounter, input hash); retries must
+   not duplicate results.
+8. **Persist provenance**: model version, preprocessing version, thresholds,
+   prompt version, quality flags, input hash, timestamps.
+9. **No fabricated output.** Missing model → explicit unavailable/abstained
+   state, never a placeholder score.
+10. **Flyway migrations are additive.** Next number: **V17**. Never edit an
+    applied migration.
+11. **Secrets stay in env** (`local-env.ps1`), loopback only, no PHI in logs.
+12. **Rate limits, timeouts, bounded retries, dead-letter** handling on the job
+    path.
+13. **OpenAPI + tests + curl pass** updated with the feature; no endpoint ships
+    undocumented or unverified.
+14. **No test-set tuning.** Thresholds/bands come from validation and clinical
+    sign-off, recorded in the registry.
+
+**Architecture rules:**
+
+- Dependency direction: `controller -> service -> repository -> MySQL/storage`;
+  `domain` and `dto` are leaves. Controllers stay thin; no SQL, file IO or LLM
+  calls in controllers.
+- DTOs live in `dto/` with Bean Validation; no entity leakage into JSON.
+- Transactions are short and explicit; one unit of clinical work per service
+  call.
+- **No JPA rewrite mid-project.** Persistence stays JDBC + Flyway (ADR-1/2). If
+  typed entities are added, use immutable records + `fromRow` mappers adopted
+  incrementally at the repository boundary.
+- Errors use the existing envelope (`{error}`, `{error, fields}`); no stack
+  traces to clients.
+- Job/result contracts are versioned; breaking changes mean a new field, not a
+  silent semantic change.
+
+### 8.3 Frontend work (Next.js)
+
+**Where each module appears:**
+
+| Module | Surface | Components |
+|---|---|---|
+| Vision | Encounter → **Imaging** tab | Original first, then labels/thresholds, Grad-CAM toggle, QA flags, review drawer |
+| NLP extraction | Encounter → **Notes** tab | Entity chips (type, negation, uncertainty), model badge, review |
+| RAG | Assistant + encounter brief | Guideline citation chips (title § section, year), safety status, "no citation → no recommendation" |
+| Tabular risk | Encounter → **Vitals** tab + queue | Risk band + calibrated probability + top factors + missing inputs + "not a diagnosis" |
+| Heart risk | Patient card / fiche | Risk band + drivers + disclaimer; never raw probabilities to patients |
+| Audio | Encounter → **Audio** tab | Label, confidence, quality score, transcript, review |
+| Fusion | Queue | Priority banner ("Queue updated"), partial-score label with missing modalities |
+
+**Data access rules:**
+
+- All calls go through typed adapters in `web/lib/*-api.ts`; components never
+  call the API directly.
+- Every new path must be added to the BFF allowlist
+  (`web/app/api/demo/[...path]/route.ts`) with the narrowest regex.
+- **No fixture fallback** that pretends to save or score. If the backend is
+  unavailable, show an honest error/unavailable state.
+- Long-running AI work polls or streams job state; no blocking spinner that
+  hides failure.
+
+**State design (every result surface):** loading (skeleton), empty (no result
+yet), partial (some modalities missing), stale (older than the encounter),
+failed (job failed with retry), abstained (model declined), unauthorized (no
+scope), conflict (concurrent review). All must be designed, not just the happy
+path.
+
+**UI/UX and brand rules (non-negotiable):**
+
+- Typography: **Questrial** display, **Urbanist** body, **IBM Plex Mono** for
+  numbers/ids. No new fonts.
+- Palette: teal/ivory clinical calm; glass cards; restrained borders; 24 px
+  section rhythm. Reuse existing tokens in `globals.css` / `portal.css`.
+- Motion: subtle reveal/transition only; honour `prefers-reduced-motion`; never
+  animate clinical values in a way that implies change.
+- **Copy discipline:** "decision support", never "diagnosis"; risk **bands** in
+  patient-facing views, not raw probabilities; "model factor", not "cause";
+  always show citations and a disclaimer; "clinician review pending" on AI text.
+- Numbers: units always shown, UTC timestamps with local rendering, no truncated
+  precision that changes meaning.
+- **Do not add an "AI workspace" sidebar item** (design brief rule). AI evidence
+  lives inside the clinical surfaces where it belongs.
+- Accessibility: WCAG 2.2 AA, keyboard reachable, visible focus, `aria-live` for
+  async results, chart table alternative, colour never the only signal.
+- Responsive: patient portal must work at mobile widths; wide tables scroll,
+  not clip.
+
+**Frontend acceptance checklist:**
+
+- [ ] Result card shows model version + timestamp + review state.
+- [ ] Review drawer appends and survives refresh (no optimistic overwrite).
+- [ ] Empty/loading/partial/failed/abstained states implemented.
+- [ ] Copy reviewed for claim discipline; disclaimer present.
+- [ ] Keyboard + focus + reduced-motion pass.
+- [ ] BFF allowlist updated and covered by the curl pass.
+- [ ] `npm run lint` and `npm run build` green.
+
+### 8.4 Integration definition of done
+
+- Contract frozen and documented (request/response JSON, statuses, errors).
+- V17 applied; worker stub returning `MOCK` is clearly labelled and never shown
+  as a model result.
+- End-to-end: upload/trigger → job → worker → signed callback → immutable
+  result → UI → clinician review → audit.
+- Failure paths tested: duplicate delivery, forged callback, stale result,
+  timeout, malformed payload, worker down, abstention.
+- Model card and thresholds linked from the admin console.
+- Monitoring visible: job failures, latency, abstention, drift.
+
+---
+
+## 9. Repository and phase template (mirror the audio repo)
 
 ```
 AI/<Module>/
@@ -403,7 +574,7 @@ interpretation, failure modes, grade.
 
 ---
 
-## 9. Suggested sequence (one engineer)
+## 10. Suggested sequence (one engineer)
 
 | Period | Focus | Parallel |
 |---|---|---|
@@ -423,7 +594,7 @@ access is confirmed.
 
 ---
 
-## 10. Definition of done (per module)
+## 11. Definition of done (per module)
 
 - [ ] Frozen data manifest with patient-level splits and checksums.
 - [ ] EDA notebook with the decisions it informed.
@@ -439,7 +610,7 @@ access is confirmed.
 
 ---
 
-## 11. References
+## 12. References
 
 **Project documents**
 - `MASTER_PLAN.md` — stages S0–S10, dataset register, precedence.
