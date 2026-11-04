@@ -1,4 +1,4 @@
-<#
+﻿<#
 AERIS — full curl pass (PowerShell implementation of the endpoint matrix).
 Exercises every route once with the correct role, collects status codes, and
 writes a table. No test framework: this is the verification harness.
@@ -41,6 +41,7 @@ function Hit {
     "2xx" { $status -ge 200 -and $status -lt 300 }
     "2xx-or-429" { ($status -ge 200 -and $status -lt 300) -or $status -eq 429 }
     "4xx" { $status -ge 400 -and $status -lt 500 }
+    "4xx-or-503" { ($status -ge 400 -and $status -lt 500) -or $status -eq 503 }
     default { "$status" -eq $Expect }
   }
   $results.Add([pscustomobject]@{ Method=$Method; Path=$Path; Status=$status; Ok=$ok; Expect=$Expect; Bytes=$len; Type=($ctype -split ';')[0]; Note=$Note })
@@ -230,10 +231,27 @@ Hit POST "/api/v1/admin/guidelines/$($corpus.id)/import" $AT @{ text="1. Assessm
 Hit GET "/api/v1/admin/guidelines/$($corpus.id)/chunks" $AT | Out-Null
 Hit PATCH "/api/v1/admin/guidelines/$($corpus.id)" $AT @{ status="APPROVED" } | Out-Null
 $note = Invoke-RestMethod -Method Post -Uri "$Base/api/v1/doctor/me/encounters/1/notes" -Headers @{ Authorization="Bearer $DT" } -ContentType "application/json" -Body (@{ body="Curl entity note: dyspnoea on exertion, no aspirin allergy." } | ConvertTo-Json)
-Hit POST "/api/v1/doctor/me/notes/$($note.id)/entities" $DT @{ modelVersion="curl-v1"; entities=@(@{ type="SYMPTOM"; text="dyspnoea"; negation=$false; uncertainty=$false; temporality="present"; section="HPI" },@{ type="MEDICATION"; text="aspirin"; negation=$true; section="MEDS" }) } | Out-Null
+# Model output requires the worker service token: a doctor session alone is refused (403, or 503 when no worker is configured).
+Hit POST "/api/v1/doctor/me/notes/$($note.id)/entities" $DT @{ modelVersion="curl-v1"; entities=@(@{ type="SYMPTOM"; text="dyspnoea"; negation=$false; uncertainty=$false; temporality="present"; section="HPI" },@{ type="MEDICATION"; text="aspirin"; negation=$true; section="MEDS" }) } "application/json" "4xx-or-503" "worker token required" | Out-Null
 Hit GET "/api/v1/doctor/me/notes/$($note.id)/entities" $DT | Out-Null
 Hit GET "/api/v1/doctor/me/encounters/1/entities" $DT | Out-Null
 Hit DELETE "/api/v1/admin/guidelines/$($corpus.id)" $AT | Out-Null
+# --- care-team messages, worklist, timeline (V17) ---------------------------
+Hit GET "/api/v1/doctor/me/worklist" $DT | Out-Null
+Hit GET "/api/v1/patient/me/timeline" $PT | Out-Null
+$thread = Invoke-RestMethod -Method Post -Uri "$Base/api/v1/patient/me/threads" -Headers @{ Authorization="Bearer $PT" } -ContentType "application/json" -Body (@{ doctorId=$doctorId; subject="Curl pass $suffix"; body="Synthetic question for the curl pass."; attachment=@{ kind="VITALS_SNAPSHOT" } } | ConvertTo-Json -Depth 4)
+$results.Add([pscustomobject]@{ Method="POST"; Path="/api/v1/patient/me/threads"; Status=200; Ok=($null -ne $thread.id); Expect="2xx"; Bytes=0; Type="application/json"; Note="thread $($thread.id)" })
+Hit GET "/api/v1/patient/me/threads" $PT | Out-Null
+Hit GET "/api/v1/patient/me/threads/$($thread.id)" $PT | Out-Null
+Hit POST "/api/v1/patient/me/threads/$($thread.id)/messages" $PT @{ body="Follow-up line." } | Out-Null
+Hit GET "/api/v1/doctor/me/threads" $DT | Out-Null
+Hit GET "/api/v1/doctor/me/threads/$($thread.id)" $DT | Out-Null
+Hit POST "/api/v1/doctor/me/threads/$($thread.id)/messages" $DT @{ body="Clinician reply." } | Out-Null
+Hit PATCH "/api/v1/doctor/me/threads/$($thread.id)" $DT @{ status="CLOSED" } | Out-Null
+Hit POST "/api/v1/patient/me/threads/$($thread.id)/messages" $PT @{ body="After close." } "application/json" "409" | Out-Null
+Hit POST "/api/v1/doctor/me/threads" $DT @{ patientId=$patientId; subject="Curl doctor-initiated $suffix"; body="Checking in after your visit." } | Out-Null
+Hit POST "/api/v1/account/password" $PT @{ currentPassword="Wrong-pass-123!"; newPassword="Another-Pass-123!" } "application/json" "401" "route reachable" | Out-Null
+Hit POST "/api/v1/nurse/me/encounters" $NT @{ patientId=$patientId; visitType="EMERGENCY"; chiefComplaint="Curl nurse intake $suffix" } | Out-Null
 # --- assistant (one call per persona; model may be slow) --------------------
 Hit POST "/api/v1/doctor/me/assistant" $DT @{ message="Which patients in my queue need review most?" } "application/json" "2xx-or-429" | Out-Null
 Hit POST "/api/v1/doctor/me/encounters/$encId/brief" $DT @{} "application/json" "2xx-or-429" | Out-Null

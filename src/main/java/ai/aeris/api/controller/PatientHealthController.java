@@ -105,10 +105,12 @@ public class PatientHealthController {
   @GetMapping("/patient/me/reports")
   List<Map<String,Object>> myReports(Authentication auth) {
     long patient = care.actor(auth);
-    return care.db().queryForList(
+    List<Map<String,Object>> rows = care.db().queryForList(
       "select r.id,r.kind,r.report_json,r.rule_version,r.status,date_format(r.created_at,'%Y-%m-%dT%TZ') as created_at,date_format(r.shared_at,'%Y-%m-%dT%TZ') as shared_at,u.display_name as shared_with "
       + "from patient_report r left join doctor_profile dp on dp.user_id=r.shared_with_doctor_id left join app_user u on u.id=dp.user_id "
       + "where r.patient_id=? order by r.created_at desc limit 40",patient);
+    for (Map<String,Object> row : rows) row.put("report_json", Json.read(String.valueOf(row.get("report_json"))));
+    return rows;
   }
 
   @Operation(summary = "Share a report with the care team", description = "Own reports only; creates a doctor-visible inbox item.")
@@ -125,7 +127,7 @@ public class PatientHealthController {
       doctorId = care.number(first,"doctor_id");
     }
     care.db().update("update patient_report set status='SHARED',shared_with_doctor_id=?,shared_at=UTC_TIMESTAMP(6) where id=?",doctorId,id);
-    care.notify(doctorId,"REFILL_REQUESTED","A patient shared a health report","Open the patient fiche to read their educational report and home measurements.");
+    care.notify(doctorId,"REPORT_SHARED","A patient shared a health report","Open the patient fiche to read their educational report and home measurements.");
     care.audit(patient,"PATIENT_REPORT_SHARED","patient_report",id);
     return Map.of("id",id,"status","SHARED","sharedWith",doctorId);
   }
@@ -150,7 +152,10 @@ public class PatientHealthController {
       "select r.id,r.kind,r.input_json,r.report_json,r.rule_version,r.status,date_format(r.created_at,'%Y-%m-%dT%TZ') as created_at,u.display_name as patient_name "
       + "from patient_report r join app_user u on u.id=r.patient_id where r.id=? and r.shared_with_doctor_id=?",id,doctor);
     care.audit(doctor,"PATIENT_REPORT_READ","patient_report",id);
-    return row;
+    Map<String,Object> out = new LinkedHashMap<>(row);
+    out.put("input_json", row.get("input_json") == null ? null : Json.read(String.valueOf(row.get("input_json"))));
+    out.put("report_json", Json.read(String.valueOf(row.get("report_json"))));
+    return out;
   }
 
   private Instant parse(String raw) {

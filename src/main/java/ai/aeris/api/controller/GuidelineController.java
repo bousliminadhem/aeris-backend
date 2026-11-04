@@ -30,11 +30,14 @@ public class GuidelineController {
   private final GuidelineService guidelines;
   private final NoteEntityService entities;
   private final CareRepository care;
+  private final String workerToken;
 
-  public GuidelineController(GuidelineService guidelines, NoteEntityService entities, CareRepository care) {
+  public GuidelineController(GuidelineService guidelines, NoteEntityService entities, CareRepository care,
+      @org.springframework.beans.factory.annotation.Value("${aeris.worker.token:}") String workerToken) {
     this.guidelines = guidelines;
     this.entities = entities;
     this.care = care;
+    this.workerToken = workerToken;
   }
 
   // ---------------- corpus: admin ----------------
@@ -90,10 +93,14 @@ public class GuidelineController {
 
   // ---------------- note entities: doctor ----------------
 
-  @Operation(summary = "Store note entities", description = "NLP write path: the worker posts a normalised entity batch for a note and model version. Re-posting the same version replaces it atomically. Doctor scope enforced.")
+  @Operation(summary = "Store note entities (worker only)", description = "NLP write path for the extraction worker, acting for the assigned doctor. Requires the X-Aeris-Worker-Token service header; a browser session alone is refused, so clinicians cannot author model output. Re-posting the same model version replaces that batch atomically (idempotent ingest).")
   @PostMapping("/doctor/me/notes/{noteId}/entities")
   Map<String, Object> storeEntities(Authentication auth, @PathVariable long noteId,
+      @RequestHeader(value = "X-Aeris-Worker-Token", required = false) String presented,
       @Valid @RequestBody EntityBatch batch) {
+    if (workerToken.isBlank()) throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE, "No extraction worker is configured");
+    if (presented == null || !java.security.MessageDigest.isEqual(workerToken.getBytes(java.nio.charset.StandardCharsets.UTF_8), presented.getBytes(java.nio.charset.StandardCharsets.UTF_8)))
+      throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN, "Model output must come from the extraction worker");
     int count = entities.replaceForNote(care.actor(auth), noteId, batch);
     return Map.of("noteId", noteId, "entities", count, "modelVersion", batch.modelVersion());
   }

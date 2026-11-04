@@ -75,22 +75,26 @@ public class ResetController {
     if (!strongPassword(body.newPassword())) throw new BadRequest("Use at least 12 characters with upper and lower case, a number and a symbol");
     db.update("update password_reset set used_at=UTC_TIMESTAMP(6) where id=?",rows.get(0).get("reset_id"));
     db.update("update app_user set password_hash=?,token_version=token_version+1 where id=?",passwords.encode(body.newPassword()),userId);
+    // A reset must end every session, including long-lived refresh tokens.
+    db.update("update refresh_session set revoked_at=UTC_TIMESTAMP(6) where user_id=? and revoked_at is null",userId);
     care.audit(userId,"PASSWORD_RESET_COMPLETED","app_user",userId);
     return Map.of("status","changed");
   }
 
-  /** Prototype delivery channel: admins read the outbox until SMTP arrives. */
-  @Operation(summary = "Local mail outbox", description = "Development only (aeris.dev-tools). ADMIN can read the last reset messages instead of a real SMTP delivery.")
+  /**
+   * Prototype delivery channel. An administrator reads only mail addressed to
+   * their own account: exposing other users' reset codes would let an admin
+   * take over a clinician account and read clinical data. Developers with
+   * database access read the full outbox with {@code api/dev-outbox.ps1}.
+   */
+  @Operation(summary = "My local mail outbox", description = "Development only (aeris.dev-tools). Returns the latest outbox messages addressed to the calling administrator.")
   @GetMapping("/dev/outbox")
-  List<Map<String,Object>> outbox(@RequestParam(required=false) String email,Authentication auth) {
+  List<Map<String,Object>> outbox(Authentication auth) {
     long admin = care.actor(auth);
-    String role = (String) care.one("select role from app_user where id=?",admin).get("role");
-    if (!"ADMIN".equals(role) || !devTools) throw new NotFound();
+    Map<String,Object> me = care.one("select role,email from app_user where id=?",admin);
+    if (!"ADMIN".equals(me.get("role")) || !devTools) throw new NotFound();
     care.audit(admin,"DEV_OUTBOX_READ","app_user",admin);
-    String sql = "select id,recipient,subject,body,date_format(created_at,'%Y-%m-%dT%TZ') as created_at from dev_outbox";
-    return email == null || email.isBlank()
-      ? db.queryForList(sql + " order by id desc limit 20")
-      : db.queryForList(sql + " where recipient=? order by id desc limit 5",email.trim().toLowerCase());
+    return db.queryForList("select id,recipient,subject,body,date_format(created_at,'%Y-%m-%dT%TZ') as created_at from dev_outbox where recipient=? order by id desc limit 5",me.get("email"));
   }
 
   static boolean strongPassword(String value) { return value!=null&&value.length()>=12&&value.length()<=128&&value.matches(".*[A-Z].*")&&value.matches(".*[a-z].*")&&value.matches(".*[0-9].*")&&value.matches(".*[^A-Za-z0-9].*"); }

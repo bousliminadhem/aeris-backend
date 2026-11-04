@@ -49,7 +49,7 @@ public class EvidenceController {
       @RequestParam(required=false) String viewPosition, @RequestParam(required=false) String acquiredAt,
       @RequestParam(required=false) String note, Authentication auth) throws Exception {
     long doctor = care.actor(auth);
-    Map<String,Object> encounter = care.assignedEncounter(id, doctor);
+    Map<String,Object> encounter = care.writableEncounter(id, doctor);
     return attachImaging(encounter, doctor, file, viewPosition, acquiredAt, note);
   }
 
@@ -60,7 +60,7 @@ public class EvidenceController {
       @RequestParam(required=false) String bodyLocation, @RequestParam(required=false) Double durationSeconds,
       @RequestParam(required=false) String note, Authentication auth) throws Exception {
     long doctor = care.actor(auth);
-    Map<String,Object> encounter = care.assignedEncounter(id, doctor);
+    Map<String,Object> encounter = care.writableEncounter(id, doctor);
     return attachAudio(encounter, doctor, file, kind, recordedAt, bodyLocation, durationSeconds, note);
   }
 

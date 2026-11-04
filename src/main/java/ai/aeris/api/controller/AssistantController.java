@@ -3,13 +3,18 @@ package ai.aeris.api.controller;
 import ai.aeris.api.common.Json;
 
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 import static ai.aeris.api.common.ApiErrors.*;
@@ -32,12 +37,15 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 @Tag(name = "11 · Grounded assistant")
 public class AssistantController {
   static final String PROMPT_VERSION = "persona-v1";
+  /** Parenthesised citation groups such as (S1) or (S1, S3). */
+  private static final Pattern CITATION_GROUP = Pattern.compile("\\((S\\d{1,2}(?:\\s*[,;]\\s*S\\d{1,2})*)\\)");
   private final CareRepository care;
   private final GroundedContext grounded;
   private final LlmService llm;
-  AssistantController(CareRepository care,GroundedContext grounded,LlmService llm) { this.care = care; this.grounded = grounded; this.llm = llm; }
+  private final TransactionTemplate tx;
+  AssistantController(CareRepository care,GroundedContext grounded,LlmService llm,TransactionTemplate tx) { this.care = care; this.grounded = grounded; this.llm = llm; this.tx = tx; }
   @Operation(summary = "Ask the clinical assistant", description = "Answers only from encounters assigned to the caller, with S# citations. Never diagnoses or prescribes. 12 requests/min/user.")
-  @PostMapping("/doctor/me/assistant") @Transactional
+  @PostMapping("/doctor/me/assistant")
   Map<String,Object> doctorAsk(@Valid @RequestBody AskInput input,Authentication auth) {
     long doctor = care.actor(auth);
     if (input.encounterId()!=null) care.assignedEncounter(input.encounterId(),doctor);
@@ -56,7 +64,7 @@ public class AssistantController {
   }
 
   @Operation(summary = "Ask the patient assistant", description = "Uses released content only. Hard refusals on dosing, diagnosis and any other patient's data.")
-  @PostMapping("/patient/me/assistant") @Transactional
+  @PostMapping("/patient/me/assistant")
   Map<String,Object> patientAsk(@Valid @RequestBody AskInput input,Authentication auth) {
     long patient = care.actor(auth);
     Map<String,Object> packet = grounded.patientPacket(patient);
@@ -72,7 +80,7 @@ public class AssistantController {
   }
 
   @Operation(summary = "Ask the ops assistant", description = "Counters and statuses only; no clinical rows are exposed.")
-  @PostMapping("/admin/me/assistant") @Transactional
+  @PostMapping("/admin/me/assistant")
   Map<String,Object> adminAsk(@Valid @RequestBody AskInput input,Authentication auth) {
     long admin = care.actor(auth);
     Map<String,Object> packet = grounded.adminPacket(admin);
@@ -85,7 +93,7 @@ public class AssistantController {
 
   /** Deterministic-shape encounter brief (wrapper around the doctor persona). */
   @Operation(summary = "Generate a pre-review brief", description = "Snapshot, signals to inspect, data gaps and a neutral next step for one assigned encounter. Clinician review required.")
-  @PostMapping("/doctor/me/encounters/{id}/brief") @Transactional
+  @PostMapping("/doctor/me/encounters/{id}/brief")
   Map<String,Object> brief(@PathVariable long id,Authentication auth) {
     long doctor = care.actor(auth);
     if (!llm.available()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"Assistant is not configured");
@@ -108,16 +116,37 @@ public class AssistantController {
     Map<String,Object> completion;
     try { completion = llm.complete(messages); }
     catch (ResponseStatusException e) { throw e; }
-    // Persist provenance (FR-10/FR-12/FR-13)
-    long sessionId = care.insert("insert into chat_session(user_id,persona,encounter_id) values(?,?,?)",user,persona,encounterId);
-    care.insert("insert into chat_message(session_id,sender,content) values(?,'USER',?)",sessionId,question);
-    care.insert("insert into chat_message(session_id,sender,content,citations_json,model_version,prompt_version) values(?,'ASSISTANT',?,?,?,?)",
-      sessionId,String.valueOf(completion.get("content")),Json.write(packet.get("citations")),completion.get("model"),PROMPT_VERSION);
-    care.audit(user,"ASSISTANT_QUERY","chat_session",sessionId);
+    // Server-side citation check: keep only markers that exist in the authorised packet.
+    String raw = String.valueOf(completion.get("content"));
+    @SuppressWarnings("unchecked")
+    List<Map<String,Object>> offered = (List<Map<String,Object>>) packet.getOrDefault("citations",List.of());
+    Set<String> allowed = new HashSet<>();
+    for (Map<String,Object> c : offered) allowed.add(String.valueOf(c.get("id")));
+    Set<String> referenced = new LinkedHashSet<>();
+    Set<String> unknown = new LinkedHashSet<>();
+    String content = CITATION_GROUP.matcher(raw).replaceAll(group -> {
+      List<String> kept = new ArrayList<>();
+      for (String id : group.group(1).split("\\s*[,;]\\s*")) {
+        if (allowed.contains(id)) { kept.add(id); referenced.add(id); } else unknown.add(id);
+      }
+      return kept.isEmpty() ? "" : Matcher.quoteReplacement("(" + String.join(", ", kept) + ")");
+    });
+    List<Map<String,Object>> used = offered.stream().filter(c -> referenced.contains(String.valueOf(c.get("id")))).toList();
+    // Persist provenance (FR-10/FR-12/FR-13) in one short transaction, after the provider call.
+    long[] ids = tx.execute(status -> {
+      long sessionId = care.insert("insert into chat_session(user_id,persona,encounter_id) values(?,?,?)",user,persona,encounterId);
+      care.insert("insert into chat_message(session_id,sender,content) values(?,'USER',?)",sessionId,question);
+      long messageId = care.insert("insert into chat_message(session_id,sender,content,citations_json,model_version,prompt_version) values(?,'ASSISTANT',?,?,?,?)",
+        sessionId,content,Json.write(used),completion.get("model"),PROMPT_VERSION);
+      care.audit(user,"ASSISTANT_QUERY","chat_session",sessionId);
+      return new long[]{sessionId,messageId};
+    });
     LinkedHashMap<String,Object> out = new LinkedHashMap<>();
-    out.put("sessionId",sessionId);
-    out.put("answer",String.valueOf(completion.get("content")));
-    out.put("citations",packet.get("citations"));
+    out.put("sessionId",ids[0]);
+    out.put("messageId",ids[1]);
+    out.put("answer",content);
+    out.put("citations",used);
+    out.put("unverifiedCitationsRemoved",unknown.size());
     out.put("model",completion.get("model"));
     out.put("promptVersion",PROMPT_VERSION);
     out.put("persona",persona);

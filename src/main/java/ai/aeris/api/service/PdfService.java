@@ -16,19 +16,9 @@ import org.springframework.stereotype.Component;
 @Component
 public class PdfService {
 
-  private static String fontCss() {
-    StringBuilder css = new StringBuilder();
-    css.append("@font-face{font-family:'Questrial';font-style:normal;font-weight:400;src:url('fonts/Questrial-400.ttf');}");
-    css.append("@font-face{font-family:'Urbanist';font-style:normal;font-weight:400;src:url('fonts/Urbanist-400.ttf');}");
-    css.append("@font-face{font-family:'Urbanist';font-style:normal;font-weight:600;src:url('fonts/Urbanist-600.ttf');}");
-    css.append("@font-face{font-family:'Urbanist';font-style:normal;font-weight:700;src:url('fonts/Urbanist-700.ttf');}");
-    return css.toString();
-  }
-
   /** Shared brand shell: header band, typographic system, page footer with counters. */
   public String shell(String title, String subtitle, String bodyHtml, String footerNote) {
     return "<!DOCTYPE html><html><head><meta charset=\"utf-8\"/><style>"
-      + fontCss()
       + "@page{size:A4;margin:32mm 16mm 26mm 16mm;"
       + "@bottom-left{content:'Aeris · research prototype · synthetic data only';font-family:Urbanist;font-size:7.5pt;color:#7b9089;}"
       + "@bottom-right{content:'Page ' counter(page) ' / ' counter(pages);font-family:Urbanist;font-size:7.5pt;color:#7b9089;}}"
@@ -75,6 +65,7 @@ public class PdfService {
       com.openhtmltopdf.pdfboxout.PdfRendererBuilder builder = new com.openhtmltopdf.pdfboxout.PdfRendererBuilder();
       builder.useFastMode();
       builder.withHtmlContent(html, null);
+      // Register the brand fonts here only: an @font-face url() has no base URI and makes the whole family fall back to Times.
       builder.useFont(() -> questrial, "Questrial", 400, FontStyle.NORMAL, true);
       builder.useFont(() -> u400, "Urbanist", 400, FontStyle.NORMAL, true);
       builder.useFont(() -> u600, "Urbanist", 600, FontStyle.NORMAL, true);

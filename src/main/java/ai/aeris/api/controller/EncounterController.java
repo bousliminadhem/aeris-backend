@@ -116,14 +116,18 @@ public class EncounterController {
   @PatchMapping("/doctor/me/encounters/{id}") @Transactional
   Map<String,Object> update(@PathVariable long id,@RequestBody UpdateInput input,Authentication auth) {
     long doctor = care.actor(auth);
-    Map<String,Object> encounter = care.assignedEncounter(id,doctor);
+    care.assignedEncounter(id,doctor);
+    // Lock the row so concurrent transitions serialise, then honour the version the client read.
+    Map<String,Object> encounter = care.one("select id,status,version from encounter where id=? for update",id);
+    if (input.version()!=null && input.version()!=care.number(encounter,"version"))
+      throw new Conflict("This encounter changed since you opened it. Reload to see the latest version.");
     boolean touched = false;
     String statusOut = (String) encounter.get("status");
     if (input.status() != null && !input.status().isBlank()) {
       String next = input.status().toUpperCase();
       String current = statusOut;
       if (!NEXT_STATUS.getOrDefault(current,Set.of()).contains(next)) throw new Conflict("Status cannot move from "+current+" to "+next);
-      care.db().update("update encounter set status=?,version=version+1 where id=?",next,id);
+      care.db().update("update encounter set status=? where id=?",next,id);
       statusOut = next;
       Map<String,String> detail = new java.util.LinkedHashMap<>();
       detail.put("from",current);
@@ -135,7 +139,7 @@ public class EncounterController {
     }
     if (input.planText() != null) {
       String plan = input.planText().trim();
-      care.db().update("update encounter set plan_text=?,version=version+1 where id=?",plan.isEmpty()?null:plan,id);
+      care.db().update("update encounter set plan_text=? where id=?",plan.isEmpty()?null:plan,id);
       Map<String,String> detail = new java.util.LinkedHashMap<>();
       detail.put("plan",plan.isEmpty()?null:plan);
       care.event(id,doctor,"PLAN_UPDATED","Care plan updated",Json.write(detail));
@@ -145,28 +149,33 @@ public class EncounterController {
     if (input.followUpAt() != null && !input.followUpAt().isBlank()) {
       Instant when = parseInstant(input.followUpAt());
       if (when.isAfter(Instant.now().plus(180,ChronoUnit.DAYS))) throw new BadRequest("Follow-up date is too far in the future");
-      care.db().update("update encounter set follow_up_at=?,version=version+1 where id=?",Timestamp.from(when),id);
+      care.db().update("update encounter set follow_up_at=? where id=?",Timestamp.from(when),id);
       care.event(id,doctor,"PLAN_UPDATED","Follow-up planned",Json.write(Map.of("followUpAt",input.followUpAt().trim())));
       care.audit(doctor,"ENCOUNTER_FOLLOW_UP_SET","encounter",id);
       touched = true;
     }
     if (!touched) throw new BadRequest("Nothing to update");
-    return Map.of("id",id,"status",statusOut);
+    care.db().update("update encounter set version=version+1 where id=?",id);
+    return Map.of("id",id,"status",statusOut,"version",care.number(encounter,"version")+1);
   }
   @Operation(summary = "Reassign to another clinician", description = "Reason required; both doctors are audited and the previous clinician loses access.")
   @PostMapping("/doctor/me/encounters/{id}/reassign") @Transactional
   Map<String,Object> reassign(@PathVariable long id,@Valid @RequestBody ReassignInput input,Authentication auth) {
     long doctor = care.actor(auth);
     care.assignedEncounter(id,doctor);
+    care.one("select id from encounter where id=? for update",id);
     Map<String,Object> successor = care.one(
       "select u.id,u.display_name from app_user u join doctor_profile dp on dp.user_id=u.id where u.id=? and u.active=true and u.role='DOCTOR' and u.organization_id=(select organization_id from app_user where id=?)",
       input.newDoctorId(),doctor);
     if (care.number(successor,"id")==doctor) throw new BadRequest("The encounter already belongs to you");
     care.db().update("update encounter set doctor_id=?,version=version+1 where id=?",input.newDoctorId(),id);
     care.db().update("insert ignore into doctor_patient_assignment(doctor_id,patient_id) select ?,patient_id from encounter where id=?",input.newDoctorId(),id);
+    // The previous clinician keeps the patient only while they still treat them in another encounter.
+    care.db().update("delete a from doctor_patient_assignment a join encounter e on e.id=? and e.patient_id=a.patient_id "
+      + "where a.doctor_id=? and not exists (select 1 from encounter o where o.patient_id=a.patient_id and o.doctor_id=a.doctor_id)",id,doctor);
     care.event(id,doctor,"ENCOUNTER_REASSIGNED","Encounter transferred to "+successor.get("display_name"),Json.write(Map.of("fromDoctorId",doctor,"toDoctorId",input.newDoctorId(),"reason",input.reason().trim())));
     care.audit(doctor,"ENCOUNTER_REASSIGNED_OUT","encounter",id);
-    care.audit(input.newDoctorId(),"ENCOUNTER_REASSIGNED_IN","encounter",id);
+    care.audit(doctor,"ENCOUNTER_REASSIGNED_IN","app_user",input.newDoctorId());
     return Map.of("id",id,"doctorId",input.newDoctorId());
   }
 
@@ -174,7 +183,7 @@ public class EncounterController {
   @PostMapping("/doctor/me/encounters/{id}/notes") @Transactional
   Map<String,Object> addNote(@PathVariable long id,@Valid @RequestBody NoteInput input,Authentication auth) {
     long doctor = care.actor(auth);
-    care.assignedEncounter(id,doctor);
+    care.writableEncounter(id,doctor);
     long noteId = care.insert("insert into clinical_note(encounter_id,author_id,body,status) values(?,?,?,'DRAFT')",id,doctor,input.body().trim());
     care.event(id,doctor,"NOTE_ADDED","Clinical note added",Json.write(Map.of("noteId",noteId)));
     care.audit(doctor,"CLINICAL_NOTE_ADDED","clinical_note",noteId);
@@ -185,7 +194,7 @@ public class EncounterController {
   @PostMapping("/doctor/me/encounters/{id}/vitals") @Transactional
   Map<String,Object> addVital(@PathVariable long id,@Valid @RequestBody VitalInput input,Authentication auth) {
     long doctor = care.actor(auth);
-    care.assignedEncounter(id,doctor);
+    care.writableEncounter(id,doctor);
     VitalRules.Validated vital = VitalRules.validate(input.type(),input.value(),input.unit(),parseInstant(input.observedAt()));
     if (vital.observedAt().isAfter(Instant.now())) throw new BadRequest("Observation time must be in the past");
     if (vital.observedAt().isBefore(Instant.now().minus(7,ChronoUnit.DAYS))) throw new BadRequest("Observation time is too far back");

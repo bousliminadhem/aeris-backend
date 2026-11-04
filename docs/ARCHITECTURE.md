@@ -205,13 +205,18 @@ server.port=8088
 spring.datasource.url=jdbc:mysql://127.0.0.1:3306/aeris_demo
 spring.datasource.username=aeris_demo
 spring.datasource.password=${AERIS_DB_PASSWORD}
+spring.datasource.hikari.connection-init-sql=SET time_zone = '+00:00'
 spring.flyway.enabled=true
 aeris.jwt.secret=${AERIS_JWT_SECRET}
+aeris.worker.token=${AERIS_WORKER_TOKEN:}
 aeris.public-signup=true
 aeris.llm.model=openai/gpt-oss-120b
 ```
 
 All secrets resolve from environment variables sourced by `local-env.ps1`.
+
+- Every pooled connection runs in UTC, so `CURRENT_TIMESTAMP` column defaults agree with `UTC_TIMESTAMP()` whatever the server's own zone.
+- `AERIS_WORKER_TOKEN` is the shared secret that AI workers send as `X-Aeris-Worker-Token` when they post model output (note entities today; the FastAPI model services later). Leave it unset to disable ingestion: the endpoint returns 503. A doctor's JWT alone is refused with 403.
 
 ---
 

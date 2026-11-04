@@ -46,4 +46,13 @@ public class CareRepository {
   public Map<String,Object> assignedEncounter(long encounter, long doctor) {
     return one("select e.id,e.organization_id,e.patient_id,e.doctor_id,e.appointment_id,e.visit_type,e.status,e.chief_complaint,e.plan_text,e.follow_up_at,e.occurred_at,e.version,u.display_name as patient_name,p.birth_date from encounter e join app_user u on u.id=e.patient_id join patient_profile p on p.user_id=e.patient_id where e.id=? and e.doctor_id=?", encounter, doctor);
   }
+  /**
+   * Assigned encounter that still accepts clinical changes. A CLOSED encounter is
+   * read-only until the clinician moves it back to REVIEWING.
+   */
+  public Map<String,Object> writableEncounter(long encounter, long doctor) {
+    Map<String,Object> row = assignedEncounter(encounter, doctor);
+    if ("CLOSED".equals(row.get("status"))) throw new ai.aeris.api.common.ApiErrors.Conflict("This encounter is closed. Reopen it to add or change information.");
+    return row;
+  }
 }

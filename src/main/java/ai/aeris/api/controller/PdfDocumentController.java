@@ -282,7 +282,8 @@ public class PdfDocumentController {
     guidePacket.put("patientGeneratedReport", report);
     guidePacket.put("citations", List.of(Map.of("id","S1","label","Patient-generated educational guide","detail","rule set " + row.get("rule_version"))));
     guidePacket.put("citationIds", List.of("S1"));
-    body.append(narrative(actor, 0, "Re-express this patient-generated guide as a short professional cover note for the document: what it is, what it shows, what the renting clinician should keep in mind — grounded in the report only, cited (S1)", guidePacket));
+    // The cover note is unreviewed model text: clinicians see it labelled as such, patients never do.
+    if (asDoctor) body.append(narrative(actor, 0, "Re-express this patient-generated guide as a short professional cover note for the document: what it is, what it shows, what the receiving clinician should keep in mind — grounded in the report only, cited (S1)", guidePacket));
     body.append("<div class=\"callout\"><b>Educational report — not a diagnosis.</b> ").append(PdfService.esc((String) report.get("disclaimer"))).append("</div>");
     String html = pdf.shell("Health report — " + row.get("patient_name"),
       "Patient-generated educational guide · " + generatedStamp(), body.toString(), FOOTER);

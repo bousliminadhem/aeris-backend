@@ -10,4 +10,9 @@ public final class Json {
     try { return MAPPER.writeValueAsString(body); }
     catch (Exception e) { throw new IllegalStateException("Could not serialize payload: " + e); }
   }
+  /** Parses stored JSON (a column value) into plain maps and lists for API responses. */
+  public static Object read(String json) {
+    try { return MAPPER.readValue(json, Object.class); }
+    catch (Exception e) { throw new IllegalStateException("Could not parse stored JSON: " + e); }
+  }
 }

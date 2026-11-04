@@ -39,6 +39,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @EnabledIfEnvironmentVariable(named = "AERIS_PATIENT_PASSWORD", matches = ".+")
 class ClinicalCoreTests {
   @Autowired TestRestTemplate rest;
+  @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
   private static String doctorToken;
   private static String freshPatientToken;
   private static long seededEncounterId = -1;
@@ -230,12 +231,12 @@ class ClinicalCoreTests {
       new HttpEntity<>(Map.of("email", email), anonHeaders), String.class);
     assertEquals(HttpStatus.OK, requested.getStatusCode());
 
-    // 2) admin reads the prototype outbox
-    ResponseEntity<java.util.List> box = rest.exchange("/api/v1/dev/outbox?email=" + email, HttpMethod.GET,
+    // 2) the code lands in the local outbox; an admin cannot read other people's mail through the API
+    ResponseEntity<java.util.List> box = rest.exchange("/api/v1/dev/outbox", HttpMethod.GET,
       new HttpEntity<>(bearer(adminToken3)), java.util.List.class);
     assertEquals(HttpStatus.OK, box.getStatusCode());
-    assertFalse(box.getBody().isEmpty(), "outbox has the reset message");
-    String latestBody = String.valueOf(((Map<?, ?>) box.getBody().get(0)).get("body"));
+    assertTrue(box.getBody().stream().noneMatch(m -> email.equals(((Map<?, ?>) m).get("recipient"))), "admins only see their own outbox");
+    String latestBody = jdbc.queryForObject("select body from dev_outbox where recipient=? order by id desc limit 1", String.class, email);
     java.util.regex.Matcher codeMatcher = java.util.regex.Pattern.compile("\\b[0-9a-f]{96}\\b").matcher(latestBody);
     assertTrue(codeMatcher.find(), "outbox carries a one-time code");
     String code = codeMatcher.group();

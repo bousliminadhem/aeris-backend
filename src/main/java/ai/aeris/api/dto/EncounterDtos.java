@@ -8,7 +8,8 @@ public final class EncounterDtos {
 
   public record CreateInput(@NotNull Long patientId,@NotBlank @Size(min=4,max=500) String chiefComplaint,@Size(max=24) String visitType,@Size(max=32) String occurredAt,@Size(max=2000) String planText) {}
 
-  public record UpdateInput(@Size(max=16) String status,@Size(max=2000) String planText,@Size(max=32) String followUpAt,@Size(max=400) String reason) {}
+  /** {@code version} is optional: when present it must match the row the client read, otherwise 409. */
+  public record UpdateInput(@Size(max=16) String status,@Size(max=2000) String planText,@Size(max=32) String followUpAt,@Size(max=400) String reason,Long version) {}
 
   public record NoteInput(@NotBlank @Size(min=5,max=20000) String body) {}
 

@@ -1,376 +1,3993 @@
+# Generated from the running API (springdoc, GET /v3/api-docs). Do not edit by hand:
+# start the API and run  curl -s http://127.0.0.1:8088/v3/api-docs  then convert to YAML.
 openapi: 3.1.0
 info:
-  title: Aeris API
-  version: "1.0"
-  description: >
-    System of record for the Aeris respiratory triage and care platform (research
-    prototype). All responses are JSON; timestamps are ISO 8601 UTC (Z suffix);
-    errors use `{ "error": string }` or RFC 7807 problem details. Authorization
-    is enforced server-side on every request against current account state;
-    object-level scope is non-disclosing (404, not 403). This contract is
-    hand-maintained alongside the implementation; `web/lib/encounters-api.ts`
-    mirrors the clinical-core subset for the frontend.
+  title: AERIS — Acute Respiratory Triage API
+  description: 'System of record for the AERIS respiratory triage platform (research prototype).
+
+
+    **Trust model.** The browser never calls this API directly: the Next.js BFF holds tokens in HttpOnly cookies and forwards
+    only allowlisted paths. Authorization is a path-level role gate plus an object-scope re-check on every request; out-of-scope
+    objects return a non-disclosing 404.
+
+
+    **Roles.** DOCTOR, PATIENT, NURSE, ADMIN (one role per account).
+
+
+    **Errors.** `{ "error": string }`; validation failures add a `fields` array.
+
+
+    **Assistant.** Grounded answers cite `S1…Sn` sources; missing model configuration returns 503 and never a fabricated answer.
+
+
+    All records are synthetic. Not a clinical device.
+
+    '
+  contact:
+    name: AERIS engineering
+    url: https://github.com/ChedyKorbi/Aeris_ProjetFed_Backend
+  license:
+    name: Research prototype — synthetic data only
+  version: 1.0.0
 servers:
-  - url: http://127.0.0.1:8088
-    description: Local demo API
+- url: http://127.0.0.1:8088
+  description: Local development (loopback)
 security:
-  - bearerAuth: []
+- bearerAuth: []
+tags:
+- name: 01 · Authentication & account
+  description: Login, registration, tokens, profile, password, avatars
+- name: 02 · Doctor — encounters
+  description: Clinical encounters, notes, vitals, reassignment
+- name: 03 · Doctor — diagnoses & prescriptions
+  description: Clinical decisions, signing and release
+- name: 04 · Doctor — availability
+  description: Weekly rules, unavailability periods, calendar slots
+- name: 05 · Scheduling
+  description: Doctor and patient appointments
+- name: 06 · Doctor — patients & documents
+  description: Roster, fiche, PDFs, media
+- name: 07 · Patient portal
+  description: Records, care team, health log, symptom guide, refills, notifications, context
+- name: 08 · Care discovery
+  description: Published doctor directory and details
+- name: 09 · Nurse
+  description: Nursing intake, vitals and media
+- name: 10 · Administrator
+  description: Provisioning, audit export, specialties
+- name: 11 · Grounded assistant
+  description: Grounded LLM answers with citations
+- name: 12 · Notifications & digest
+  description: Notification inbox and doctor digest
+- name: 13 · Development tools
+  description: Local outbox for password reset (ADMIN only, dev-tools flag)
+- name: 14 · Clinical templates
+  description: Reusable note templates, personal or shared
+- name: 15 · Guideline corpus (NLP / RAG)
+  description: Curated guideline documents, chunk storage and note entity extraction (worker write path)
 paths:
-  /api/v1/auth/login:
+  /api/v1/patient/me/vitals:
+    get:
+      tags:
+      - 07 · Patient portal
+      summary: My health log
+      description: Self-reported vitals, newest first, with range feedback.
+      operationId: vitals
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: {}
     post:
-      security: []
-      summary: Issue access + refresh tokens (per-email throttle 5 failures / 15 min)
+      tags:
+      - 07 · Patient portal
+      summary: Add a vital entry
+      description: Validated against the shared range rules; no diagnosis is produced.
+      operationId: addVital
       requestBody:
-        required: true
         content:
           application/json:
             schema:
-              type: object
-              required: [email, password]
-              properties:
-                email: { type: string, format: email }
-                password: { type: string }
+              $ref: '#/components/schemas/VitalInput'
+        required: true
       responses:
-        "200": { description: Session issued; body contains accessToken, refreshToken, expiresIn, user }
-        "401": { $ref: "#/components/responses/Error" }
-        "429": { description: Login throttle engaged }
-  /api/v1/auth/register:
-    post:
-      security: []
-      summary: Patient-only self registration
-      responses:
-        "200": { description: Session issued for the new PATIENT account }
-        "400": { $ref: "#/components/responses/Error" }
-        "403": { description: Public signup disabled }
-  /api/v1/auth/refresh:
-    post:
-      security: []
-      summary: Rotate refresh token (single use; reuse revokes the family)
-      responses:
-        "200": { description: New session }
-        "401": { $ref: "#/components/responses/Error" }
-  /api/v1/auth/logout:
-    post:
-      security: []
-      summary: Revoke a refresh token
-      responses:
-        "200": { description: OK }
-  /api/v1/account/me:
-    get: { summary: Current account profile (role-derived fields) , responses: { "200": { description: Profile map } } }
-    patch:
-      summary: Update display name / phone / role-specific profile fields
-      responses:
-        "200": { description: Updated profile }
-        "400": { $ref: "#/components/responses/Error" }
-  /api/v1/account/password:
-    post:
-      summary: Change password (bumps token_version; revokes all sessions)
-      responses:
-        "200": { description: OK }
-        "400": { $ref: "#/components/responses/Error" }
-        "401": { $ref: "#/components/responses/Error" }
-  /api/v1/admin/users:
-    get: { summary: Organization accounts (admin-only, org-scoped), responses: { "200": { description: Account list } } }
-    post:
-      summary: Provision DOCTOR / NURSE / ADMIN account (reason required, audited)
-      responses:
-        "200": { description: Created }
-        "400": { $ref: "#/components/responses/Error" }
-  /api/v1/admin/users/{id}/status:
-    patch:
-      summary: Enable/disable account (reason required; sessions invalidated; audited)
-      parameters: [{ $ref: "#/components/parameters/Id" }]
-      responses:
-        "200": { description: Updated }
-        "404": { $ref: "#/components/responses/Error" }
-  /api/v1/admin/audit:
-    get: { summary: Latest 50 audit events (org-scoped), responses: { "200": { description: Audit rows } } }
-  /api/v1/doctors:
-    get: { summary: Directory of accepting doctors (PATIENT/DOCTOR), responses: { "200": { description: Doctor list } } }
-  /api/v1/doctors/{id}/slots:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/patient/me/threads:
     get:
-      summary: Open availability slots for a doctor
-      parameters: [{ $ref: "#/components/parameters/Id" }]
-      responses: { "200": { description: Slot list } }
-  /api/v1/patient/me/appointments:
-    get: { summary: Own appointments, responses: { "200": { description: Appointment list } } }
-    post:
-      summary: Request an appointment on an OPEN slot (slot ≥ 1h ahead)
+      tags:
+      - 16 · Care-team messages
+      summary: My conversations
+      description: Threads with my assigned doctors, newest first, with unread counts.
+      operationId: patientThreads
       responses:
-        "200": { description: Requested }
-        "409": { description: Slot no longer available }
-  /api/v1/patient/me/appointments/{id}:
-    patch:
-      summary: Patient transition — CANCEL, PROPOSE, ACCEPT_PROPOSAL, REJECT_PROPOSAL
-      parameters: [{ $ref: "#/components/parameters/Id" }]
-      responses: { "200": { description: New status } }
-  /api/v1/patient/me/records:
-    get: { summary: Own released summaries, released diagnoses, signed+released prescriptions, responses: { "200": { description: Records } } }
-  /api/v1/patient/me/context:
-    get: { summary: Own fiche context (V7) — typed entries with provenance, responses: { "200": { description: Context list } } }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: {}
     post:
-      summary: Add context entry — category ALLERGY|MEDICATION|CONDITION|SURGERY_HISTORY|FAMILY_HISTORY|SMOKING|QUESTION|CONCERN
+      tags:
+      - 16 · Care-team messages
+      summary: Start a conversation
+      description: 'Doctor must currently be assigned to me. Optional attachment: ASSISTANT_ANSWER (ref = companion message
+        id), SYMPTOM_REPORT (ref = report id) or VITALS_SNAPSHOT.'
+      operationId: patientStart
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatientThreadInput'
+        required: true
       responses:
-        "200": { description: Created (id, status) }
-        "400": { $ref: "#/components/responses/Error" }
-  /api/v1/patient/me/context/{id}:
-    patch:
-      summary: Edit own entry (label/detail/status; version bumps)
-      parameters: [{ $ref: "#/components/parameters/Id" }]
-      responses: { "200": { description: Updated } }
-    delete:
-      summary: Retract own entry (soft; row preserved for provenance)
-      parameters: [{ $ref: "#/components/parameters/Id" }]
-      responses: { "200": { description: Retracted } }
-  /api/v1/doctor/me/encounters:
-    get:
-      summary: Assigned-only encounter list — filters status, q (name prefix / complaint), cursor pagination; includes latest SpO₂ and vitals_count
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/patient/me/threads/{id}/messages:
+    post:
+      tags:
+      - 16 · Care-team messages
+      summary: Reply in a conversation
+      description: Refused (409) when the care team closed the conversation.
+      operationId: patientReply
       parameters:
-        - { name: status, in: query, schema: { type: string, enum: [OPEN, REVIEWING, DECIDED, CLOSED] } }
-        - { name: q, in: query, schema: { type: string, maxLength: 80 } }
-        - { name: cursor, in: query, schema: { type: string } }
-      responses: { "200": { description: Encounter rows (+nextCursor/hasMore on the last row) } }
-    post:
-      summary: Intake — create encounter for an assigned patient (partial OK; EMERGENCY|FOLLOW_UP|CONSULTATION)
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MessageInput'
+        required: true
       responses:
-        "200": { description: Created (id, status=OPEN) }
-        "400": { $ref: "#/components/responses/Error" }
-  /api/v1/doctor/me/encounters/{id}:
-    get:
-      summary: Full chart — encounter, vitals, notes, diagnoses, prescriptions, imaging, audio, patientContext, timeline events
-      parameters: [{ $ref: "#/components/parameters/Id" }]
-      responses:
-        "200": { description: Chart }
-        "404": { description: Unassigned or missing (non-disclosing) }
-    patch:
-      summary: Lifecycle + plan — status transition OPEN→REVIEWING→DECIDED→CLOSED with documented reopens; plan_text; follow_up_at. Each change is evented and audited
-      parameters: [{ $ref: "#/components/parameters/Id" }]
-      responses:
-        "200": { description: Applied }
-        "409": { description: Illegal transition }
-  /api/v1/doctor/me/encounters/{id}/notes:
-    post: { summary: Add clinician note (DRAFT; evented), parameters: [{ $ref: "#/components/parameters/Id" }], responses: { "200": { description: Note id } } }
-  /api/v1/doctor/me/encounters/{id}/vitals:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/patient/me/reports/{id}/share:
     post:
-      summary: Record vital — type whitelist with plausible ranges and canonical unit normalization
-      parameters: [{ $ref: "#/components/parameters/Id" }]
-      responses:
-        "200": { description: Recorded (id, type, unit) }
-        "400": { description: Implausible value/unit/time }
-  /api/v1/doctor/me/encounters/{id}/imaging:
-    post:
-      summary: Attach chest imaging (multipart; JPEG/PNG/DICOM ≤ 25 MB) — metadata row + UUID file outside web root
-      parameters: [{ $ref: "#/components/parameters/Id" }]
-      responses: { "200": { description: Attached } }
-  /api/v1/doctor/me/encounters/{id}/audio:
-    post:
-      summary: Attach audio (multipart; WAV/MP3/M4A/WebM ≤ 15 MB; kind AUSCULTATION|VOICE)
-      parameters: [{ $ref: "#/components/parameters/Id" }]
-      responses: { "200": { description: Attached } }
-  /api/v1/doctor/me/media/{resource}/{id}:
-    get:
-      summary: Stream imaging/audio bytes (fresh assignment check; read audited)
+      tags:
+      - 07 · Patient portal
+      summary: Share a report with the care team
+      description: Own reports only; creates a doctor-visible inbox item.
+      operationId: share
       parameters:
-        - { name: resource, in: path, required: true, schema: { type: string, enum: [imaging, audio] } }
-        - { $ref: "#/components/parameters/Id" }
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ShareInput'
+        required: true
       responses:
-        "200": { description: File bytes }
-        "404": { description: Missing or out of scope }
-  /api/v1/doctor/me/encounters/{id}/release:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/patient/me/reports/symptom-check:
     post:
-      summary: Release plain-language patient summary (single release per encounter; releases confirmed diagnoses and signed prescriptions)
-      parameters: [{ $ref: "#/components/parameters/Id" }]
+      tags:
+      - 07 · Patient portal
+      summary: Symptom guide
+      description: Deterministic guidance-v1 rules with emergency red flags. Never a diagnosis.
+      operationId: symptomCheck
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReportInput'
+        required: true
       responses:
-        "200": { description: Released }
-        "409": { description: Already released }
-  /api/v1/doctor/me/patients:
-    get: { summary: Assigned roster (optional q name prefix), responses: { "200": { description: Roster } } }
-  /api/v1/doctor/me/patients/{id}:
-    get:
-      summary: Patient fiche — demographics, context entries (provenance), encounter history
-      parameters: [{ $ref: "#/components/parameters/Id" }]
-      responses: { "200": { description: Fiche } }
-  /api/v1/doctor/me/digest:
-    get: { summary: Needs-attention counters (appointments requested, encounters by status, recent patient context) + latest events, responses: { "200": { description: Digest } } }
-  /api/v1/doctor/me/note-templates:
-    get: { summary: Shared (org) + personal note templates, optional visitType filter, responses: { "200": { description: Templates } } }
-    post: { summary: Create personal template (title, body, visitType?), responses: { "200": { description: Created } } }
-  /api/v1/doctor/me/note-templates/{id}:
-    patch: { summary: Edit own personal template, parameters: [{ $ref: "#/components/parameters/Id" }], responses: { "200": { description: Updated } } }
-    delete: { summary: Delete own personal template, parameters: [{ $ref: "#/components/parameters/Id" }], responses: { "200": { description: Deleted } } }
-  /api/v1/doctor/me/diagnoses:
-    post: { summary: Record working/confirmed diagnosis (clinician-owned; never model output), responses: { "200": { description: Created } } }
-  /api/v1/doctor/me/diagnoses/{id}:
-    patch: { summary: Edit working diagnosis, parameters: [{ $ref: "#/components/parameters/Id" }], responses: { "200": { description: Updated } } }
-    delete: { summary: Retract diagnosis (status RETRACTED), parameters: [{ $ref: "#/components/parameters/Id" }], responses: { "200": { description: Retracted } } }
-  /api/v1/doctor/me/diagnoses/{id}/release:
-    post: { summary: Release a CONFIRMED diagnosis to the patient, parameters: [{ $ref: "#/components/parameters/Id" }], responses: { "200": { description: Released } } }
-  /api/v1/doctor/me/prescriptions:
-    post: { summary: Draft prescription (DRAFT), responses: { "200": { description: Created } } }
-  /api/v1/doctor/me/prescriptions/{id}:
-    patch: { summary: Edit DRAFT prescription, parameters: [{ $ref: "#/components/parameters/Id" }], responses: { "200": { description: Updated } } }
-    delete: { summary: Void prescription, parameters: [{ $ref: "#/components/parameters/Id" }], responses: { "200": { description: Voided } } }
-  /api/v1/doctor/me/prescriptions/{id}/sign:
-    post: { summary: Sign DRAFT prescription, parameters: [{ $ref: "#/components/parameters/Id" }], responses: { "200": { description: Signed } } }
-  /api/v1/doctor/me/prescriptions/{id}/release:
-    post: { summary: Release SIGNED prescription to the patient, parameters: [{ $ref: "#/components/parameters/Id" }], responses: { "200": { description: Released } } }
-  /api/v1/doctor/me/appointments:
-    get: { summary: Own appointments, responses: { "200": { description: List } } }
-  /api/v1/doctor/me/appointments/{id}:
-    patch:
-      summary: Doctor transition — CONFIRM (creates assignment), DECLINE, CANCEL, COMPLETE, PROPOSE, ACCEPT_PROPOSAL, REJECT_PROPOSAL
-      parameters: [{ $ref: "#/components/parameters/Id" }]
-      responses: { "200": { description: New status } }
-  /api/v1/doctor/me/slots:
-    get: { summary: Own future slots, responses: { "200": { description: Slots } } }
-    post:
-      summary: Create a 30-minute OPEN slot (1h–180d ahead; overlap-checked; audited)
-      responses:
-        "200": { description: Created }
-        "409": { description: Overlaps existing availability }
-  /api/v1/doctor/me/slots/{id}:
-    delete: { summary: Block an OPEN slot, parameters: [{ $ref: "#/components/parameters/Id" }], responses: { "200": { description: Blocked } } }
-  /api/v1/nurse/me/encounters:
-    get: { summary: Encounters of nurse-assigned patients (read; optional status filter), responses: { "200": { description: Encounter rows } } }
-    post:
-      summary: Register encounter (emergency intake) for a nurse-assigned patient
-      responses: { "200": { description: Created } }
-  /api/v1/nurse/me/encounters/{id}:
-    get: { summary: Read-only chart for a nurse-assigned patient, parameters: [{ $ref: "#/components/parameters/Id" }], responses: { "200": { description: Chart } } }
-  /api/v1/nurse/me/encounters/{id}/vitals:
-    post: { summary: Record vital (same validation rules as clinician path), parameters: [{ $ref: "#/components/parameters/Id" }], responses: { "200": { description: Recorded } } }
-  /api/v1/nurse/me/encounters/{id}/audio:
-    post: { summary: Attach audio recording (same storage rules), parameters: [{ $ref: "#/components/parameters/Id" }], responses: { "200": { description: Attached } } }
-  /api/v1/nurse/me/media/{resource}/{id}:
-    get: { summary: Stream media for a nurse-assigned encounter, parameters: [{ $ref: "#/components/parameters/Id" }], responses: { "200": { description: File bytes } } }
-components:
-  securitySchemes:
-    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
-  parameters:
-    Id: { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
-  responses:
-    Error:
-      description: Stable error object; no sensitive internals
-      content:
-        application/json:
-          schema:
-            type: object
-            properties:
-              error: { type: string }
-  /api/v1/doctor/me/availability:
-    get:
-      summary: Availability board — weekly rules, unavailability periods, generated slots (with booked_status when RESERVED). Generation is idempotent over a rolling 28-day horizon
-      responses: { "200": { description: Board } }
-  /api/v1/doctor/me/availability/rules:
-    post:
-      summary: Create weekly rule (weekday 1-7, startMinute/endMinute, slotMinutes 10-120, zoneId) and generate slots; skips past times and unavailability windows
-      responses: { "200": { description: Created (+generated count) } }
-  /api/v1/doctor/me/availability/rules/{id}:
-    patch: { summary: Edit rule window or pause/resume (ACTIVE|PAUSED), parameters: [{ $ref: "#/components/parameters/Id" }], responses: { "200": { description: Updated } } }
-    delete: { summary: Delete rule (generated slots remain; block them explicitly if unwanted), parameters: [{ $ref: "#/components/parameters/Id" }], responses: { "200": { description: Deleted } } }
-  /api/v1/doctor/me/availability/unavailability:
-    post:
-      summary: Mark an unavailable period — every overlapping OPEN slot becomes BLOCKED immediately (hidden from patients); future generation skips inside it
-      responses: { "200": { description: Created (+blockedSlots) } }
-  /api/v1/doctor/me/availability/unavailability/{id}:
-    delete: { summary: Remove the period — future slots it had blocked return to OPEN, parameters: [{ $ref: "#/components/parameters/Id" }], responses: { "200": { description: Removed (+reopenedSlots) } } }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
   /api/v1/patient/me/refills:
-    get: { summary: Own refill requests with decisions, responses: { "200": { description: List } } }
-    post:
-      summary: Request a refill (routed to an assigned doctor only; notifies the clinician)
-      responses:
-        "200": { description: Requested }
-        "404": { description: Unassigned patient/doctor pair (non-disclosing) }
-  /api/v1/doctor/me/refills:
-    get: { summary: Refill inbox (REQUESTED first), responses: { "200": { description: List } } }
-  /api/v1/doctor/me/refills/{id}:
-    patch:
-      summary: Decide — APPROVE|DENY from REQUESTED, FULFILL from APPROVED; audited; patient notified
-      parameters: [{ $ref: "#/components/parameters/Id" }]
-      responses: { "200": { description: New status } }
-  /api/v1/patient/me/notifications:
-    get: { summary: Notification box (unreadCount + latest 50), responses: { "200": { description: Box } } }
-  /api/v1/doctor/me/notifications:
-    get: { summary: Notification box (unreadCount + latest 50), responses: { "200": { description: Box } } }
-  /api/v1/patient/me/notifications/{id}/read:
-    patch: { summary: Mark one as read, parameters: [{ $ref: "#/components/parameters/Id" }], responses: { "200": { description: Marked } } }
-  /api/v1/doctor/me/notifications/{id}/read:
-    patch: { summary: Mark one as read, parameters: [{ $ref: "#/components/parameters/Id" }], responses: { "200": { description: Marked } } }
-  /api/v1/patient/me/notifications/read-all:
-    post: { summary: Mark all as read (audited), responses: { "200": { description: Marked } } }
-  /api/v1/doctor/me/notifications/read-all:
-    post: { summary: Mark all as read (audited), responses: { "200": { description: Marked } } }
-  /api/v1/patient/me/records/{releaseId}/print:
     get:
-      summary: Print-friendly HTML of a released visit summary (own only; audited)
-      parameters: [{ $ref: "#/components/parameters/Id" }]
+      tags:
+      - 07 · Patient portal
+      summary: My refill requests
+      description: Requests for signed prescriptions of the caller.
+      operationId: mine
       responses:
-        "200": { description: text/html print view }
-        "404": { description: Not the owner (non-disclosing) }
-
-  # ——— Grounded assistants (V13) ———
-  /api/v1/doctor/me/assistant:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: {}
     post:
-      summary: Grounded clinical assistant over assigned encounters (citations; 12 req/min/user)
-      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [message], properties: { encounterId: { type: integer }, message: { type: string } } } } } }
-      responses: { "200": { description: Answer + citations + model }, "429": { description: Rate limited } }
-  /api/v1/doctor/me/encounters/{id}/brief:
+      tags:
+      - 07 · Patient portal
+      summary: Request a refill
+      description: Requires a signed prescription owned by the caller.
+      operationId: request
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefillInput'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/patient/me/notifications/read-all:
     post:
-      summary: Pre-review brief (snapshot/signals/gaps/neutral next step)
-      parameters: [{ $ref: "#/components/parameters/Id" }]
-      responses: { "200": { description: Brief }, "404": { description: Not assigned } }
+      tags:
+      - 12 · Notifications, templates & digest
+      summary: Mark all patient notifications read
+      description: Bulk update for the caller.
+      operationId: patientReadAll
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/patient/me/context:
+    get:
+      tags:
+      - 07 · Patient portal
+      summary: My background context
+      description: Allergies, conditions and medications entered by the patient.
+      operationId: mine_1
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: {}
+    post:
+      tags:
+      - 07 · Patient portal
+      summary: Add background context
+      description: Patient-entered; visible to the care team.
+      operationId: add
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EntryInput'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
   /api/v1/patient/me/assistant:
     post:
-      summary: Patient companion (released content only; hard refusals on dosing/diagnosis)
-      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [message], properties: { message: { type: string } } } } } }
-      responses: { "200": { description: Answer }, "429": { description: Rate limited } }
+      tags:
+      - 11 · Grounded assistant
+      summary: Ask the patient assistant
+      description: Uses released content only. Hard refusals on dosing, diagnosis and any other patient's data.
+      operationId: patientAsk
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AskInput'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/patient/me/appointments:
+    get:
+      tags:
+      - 05 · Scheduling
+      summary: My appointments
+      description: Patient appointments with proposed alternatives.
+      operationId: patientAppointments
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: {}
+    post:
+      tags:
+      - 05 · Scheduling
+      summary: Request an appointment
+      description: Books an OPEN slot; serialized on the slot row. Pending doctor confirmation.
+      operationId: book
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BookRequest'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/nurse/me/encounters:
+    get:
+      tags:
+      - 09 · Nurse
+      summary: Nursing encounter list
+      description: Nurse-assigned encounters only.
+      operationId: list
+      parameters:
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: {}
+    post:
+      tags:
+      - 09 · Nurse
+      summary: Register an encounter
+      description: Intake fields only; nurses cannot diagnose or prescribe.
+      operationId: intake
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IntakeInput'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/nurse/me/encounters/{id}/vitals:
+    post:
+      tags:
+      - 09 · Nurse
+      summary: Record vitals (nursing)
+      description: Same vital rules and flags as the doctor path.
+      operationId: addVital_1
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VitalInput'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/nurse/me/encounters/{id}/audio:
+    post:
+      tags:
+      - 09 · Nurse
+      summary: Attach audio (nursing)
+      description: Delegates to the shared evidence pipeline.
+      operationId: uploadAudio
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: kind
+        in: query
+        required: false
+        schema:
+          type: string
+          default: AUSCULTATION
+      - name: recordedAt
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: bodyLocation
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: durationSeconds
+        in: query
+        required: false
+        schema:
+          type: number
+          format: double
+      - name: note
+        in: query
+        required: false
+        schema:
+          type: string
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file:
+                  type: string
+                  format: binary
+              required:
+              - file
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AttachResponse'
+  /api/v1/doctor/me/threads:
+    get:
+      tags:
+      - 16 · Care-team messages
+      summary: Patient conversations inbox
+      description: Threads with my assigned patients. Optional status=OPEN|CLOSED.
+      operationId: doctorThreads
+      parameters:
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: {}
+    post:
+      tags:
+      - 16 · Care-team messages
+      summary: Message a patient
+      description: Patient must be assigned to me; optional encounter link.
+      operationId: doctorStart
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DoctorThreadInput'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/doctor/me/threads/{id}/messages:
+    post:
+      tags:
+      - 16 · Care-team messages
+      summary: Reply to a patient
+      description: Clinician-written reply; the patient is notified.
+      operationId: doctorReply
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MessageInput'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/doctor/me/slots:
+    get:
+      tags:
+      - 05 · Scheduling
+      summary: My future slots
+      description: OPEN/BLOCKED/RESERVED slots after now.
+      operationId: mySlots
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: {}
+    post:
+      tags:
+      - 05 · Scheduling
+      summary: Create a slot
+      description: Manual slot creation with overlap protection.
+      operationId: addSlot
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SlotRequest'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/doctor/me/slots/batch-state:
+    post:
+      tags:
+      - 05 · Scheduling
+      summary: Batch toggle créneaux
+      description: Drag-select support. Ownership checked per slot, booked slots skipped, one audited event.
+      operationId: batchState
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BatchState'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/doctor/me/prescriptions:
+    post:
+      tags:
+      - 03 · Doctor — diagnoses & prescriptions
+      summary: Draft a prescription
+      description: Items with dose/route/frequency text; draft until signed.
+      operationId: draftPrescription
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PrescriptionInput'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/doctor/me/prescriptions/{id}/sign:
+    post:
+      tags:
+      - 03 · Doctor — diagnoses & prescriptions
+      summary: Sign a prescription
+      description: Freezes content and records the signer and timestamp.
+      operationId: signPrescription
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/doctor/me/prescriptions/{id}/release:
+    post:
+      tags:
+      - 03 · Doctor — diagnoses & prescriptions
+      summary: Release a prescription
+      description: Patients see signed, released prescriptions only.
+      operationId: releasePrescription
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/doctor/me/notifications/read-all:
+    post:
+      tags:
+      - 12 · Notifications, templates & digest
+      summary: Mark all doctor notifications read
+      description: Bulk update for the caller.
+      operationId: doctorReadAll
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/doctor/me/notes/{noteId}/entities:
+    get:
+      tags:
+      - 15 · Guideline corpus (NLP / RAG)
+      summary: Read note entities
+      description: Entities stored for one note with negation, uncertainty, temporality, section and offsets.
+      operationId: noteEntities
+      parameters:
+      - name: noteId
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: {}
+    post:
+      tags:
+      - 15 · Guideline corpus (NLP / RAG)
+      summary: Store note entities (worker only)
+      description: NLP write path for the extraction worker, acting for the assigned doctor. Requires the X-Aeris-Worker-Token
+        service header; a browser session alone is refused, so clinicians cannot author model output. Re-posting the same
+        model version replaces that batch atomically (idempotent ingest).
+      operationId: storeEntities
+      parameters:
+      - name: noteId
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: X-Aeris-Worker-Token
+        in: header
+        required: false
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EntityBatch'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/doctor/me/note-templates:
+    get:
+      tags:
+      - 14 · Clinical templates
+      summary: List note templates
+      description: Personal and shared templates for the organization.
+      operationId: list_1
+      parameters:
+      - name: visitType
+        in: query
+        required: false
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: {}
+    post:
+      tags:
+      - 14 · Clinical templates
+      summary: Create a note template
+      description: Title, visit type and body; optionally shared.
+      operationId: create
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TemplateInput'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/doctor/me/encounters:
+    get:
+      tags:
+      - 02 · Doctor — encounters
+      summary: Triage queue
+      description: Encounters assigned to the caller, newest first.
+      operationId: list_2
+      parameters:
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: q
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: {}
+    post:
+      tags:
+      - 02 · Doctor — encounters
+      summary: Create an encounter
+      description: Visit-type allowlist; emits an encounter event and audit row.
+      operationId: create_1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateInput'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/doctor/me/encounters/{id}/vitals:
+    post:
+      tags:
+      - 02 · Doctor — encounters
+      summary: Record vitals
+      description: Validated by the shared vital rules; deterministic observation flags fire automatically.
+      operationId: addVital_2
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VitalInput'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/doctor/me/encounters/{id}/release:
+    post:
+      tags:
+      - 03 · Doctor — diagnoses & prescriptions
+      summary: Release the visit summary
+      description: Publishes the patient-visible summary for the encounter.
+      operationId: release
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReleaseInput'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/doctor/me/encounters/{id}/release/draft:
+    post:
+      tags:
+      - 06 · Doctor — patients & documents
+      summary: Draft the visit explainer
+      description: Assistant draft of the four explainer sections from the chart. Returned for the clinician to edit; nothing
+        is stored or shared. 503 without an assistant.
+      operationId: draftExplainer
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/doctor/me/encounters/{id}/reassign:
+    post:
+      tags:
+      - 02 · Doctor — encounters
+      summary: Reassign to another clinician
+      description: Reason required; both doctors are audited and the previous clinician loses access.
+      operationId: reassign
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReassignInput'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/doctor/me/encounters/{id}/notes:
+    post:
+      tags:
+      - 02 · Doctor — encounters
+      summary: Add a clinical note
+      description: Author stamped from the token; versioned.
+      operationId: addNote
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NoteInput'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/doctor/me/encounters/{id}/letter/draft:
+    post:
+      tags:
+      - 06 · Doctor — patients & documents
+      summary: Draft a clinician letter
+      description: Assistant draft of a referral, care handoff or attendance certificate from the chart. Returned for the
+        clinician to edit; nothing is stored. 503 without an assistant.
+      operationId: draftLetter
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LetterDraftInput'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/doctor/me/encounters/{id}/letter.pdf:
+    post:
+      tags:
+      - 06 · Doctor — patients & documents
+      summary: Issue a clinician letter (PDF)
+      description: Renders the clinician's own text as a signed letter on an assigned encounter. Audited.
+      operationId: letterPdf
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LetterInput'
+        required: true
+      responses:
+        '200':
+          description: Binary document
+          content:
+            application/pdf: {}
+  /api/v1/doctor/me/encounters/{id}/imaging:
+    post:
+      tags:
+      - 06 · Doctor — patients & documents
+      summary: Attach chest imaging
+      description: multipart/form-data; JPEG, PNG or DICOM up to 25 MB. Stored privately and audited.
+      operationId: uploadImaging
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: viewPosition
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: acquiredAt
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: note
+        in: query
+        required: false
+        schema:
+          type: string
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file:
+                  type: string
+                  format: binary
+              required:
+              - file
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AttachResponse'
+  /api/v1/doctor/me/encounters/{id}/brief:
+    post:
+      tags:
+      - 11 · Grounded assistant
+      summary: Generate a pre-review brief
+      description: Snapshot, signals to inspect, data gaps and a neutral next step for one assigned encounter. Clinician review
+        required.
+      operationId: brief
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/doctor/me/encounters/{id}/audio:
+    post:
+      tags:
+      - 06 · Doctor — patients & documents
+      summary: Attach lung sounds or voice intake
+      description: multipart/form-data; WAV, MP3, M4A or WebM. Stored privately and audited.
+      operationId: uploadAudio_1
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: kind
+        in: query
+        required: false
+        schema:
+          type: string
+          default: AUSCULTATION
+      - name: recordedAt
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: bodyLocation
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: durationSeconds
+        in: query
+        required: false
+        schema:
+          type: number
+          format: double
+      - name: note
+        in: query
+        required: false
+        schema:
+          type: string
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file:
+                  type: string
+                  format: binary
+              required:
+              - file
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AttachResponse'
+  /api/v1/doctor/me/diagnoses:
+    post:
+      tags:
+      - 03 · Doctor — diagnoses & prescriptions
+      summary: Add a diagnosis
+      description: Draft on an assigned encounter; coded (ICD-style) or free text. Audited.
+      operationId: addDiagnosis
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DiagnosisInput'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/doctor/me/diagnoses/{id}/release:
+    post:
+      tags:
+      - 03 · Doctor — diagnoses & prescriptions
+      summary: Release a diagnosis to the patient
+      description: Makes the confirmed diagnosis visible in the patient record.
+      operationId: releaseDiagnosis
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/doctor/me/availability/unavailability:
+    post:
+      tags:
+      - 04 · Doctor — availability
+      summary: Block a period
+      description: Creates an unavailability window that removes conflicts from the calendar.
+      operationId: addUnavailability
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UnavailabilityInput'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/doctor/me/availability/rules:
+    post:
+      tags:
+      - 04 · Doctor — availability
+      summary: Create a weekly rule
+      description: Idempotent hourly generation materializes slots for the next 28 days.
+      operationId: addRule
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RuleInput'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/doctor/me/assistant:
+    post:
+      tags:
+      - 11 · Grounded assistant
+      summary: Ask the clinical assistant
+      description: Answers only from encounters assigned to the caller, with S# citations. Never diagnoses or prescribes.
+        12 requests/min/user.
+      operationId: doctorAsk
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AskInput'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/auth/register:
+    post:
+      tags:
+      - 01 · Authentication & account
+      summary: Register a patient
+      description: 'Public patient self-registration only. Password policy: 12+ characters with upper, lower, digit and symbol.'
+      operationId: register
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Register'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+      security: []
+  /api/v1/auth/refresh:
+    post:
+      tags:
+      - 01 · Authentication & account
+      summary: Rotate session
+      description: Exchanges a valid refresh token for a new token pair. Reuse of a rotated token revokes the session family.
+      operationId: refresh
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Refresh'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+      security: []
+  /api/v1/auth/logout:
+    post:
+      tags:
+      - 01 · Authentication & account
+      summary: Sign out
+      description: Revokes the current refresh session. Access tokens expire on their own within 15 minutes.
+      operationId: logout
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Refresh'
+        required: true
+      responses:
+        '200':
+          description: OK
+  /api/v1/auth/login:
+    post:
+      tags:
+      - 01 · Authentication & account
+      summary: Sign in
+      description: 'Returns a 15-minute access JWT and a single-use refresh token. Per-email throttle: 5 failures lock the
+        account for 15 minutes.'
+      operationId: login
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Login'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+      security: []
+  /api/v1/admin/users:
+    get:
+      tags:
+      - 10 · Administrator
+      summary: List organization users
+      description: Organization-scoped directory with role, active state, specialty and avatar flag.
+      operationId: users
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: {}
+    post:
+      tags:
+      - 10 · Administrator
+      summary: Provision an account
+      description: Creates DOCTOR, NURSE or ADMIN accounts. The password is shown once in the response; doctor profiles start
+        unpublished.
+      operationId: provision
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Provision'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/admin/specialties:
+    get:
+      tags:
+      - 10 · Administrator
+      summary: List specialties
+      description: Includes the number of doctor profiles currently using each specialty.
+      operationId: specialties
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: {}
+    post:
+      tags:
+      - 10 · Administrator
+      summary: Add a specialty
+      description: Case-insensitive uniqueness within the organization; audited.
+      operationId: addSpecialty
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SpecialtyInput'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
   /api/v1/admin/me/assistant:
     post:
-      summary: Admin ops assistant (organization counters only)
-      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [message], properties: { message: { type: string } } } } } }
-      responses: { "200": { description: Answer } }
-  # ——— Branded PDF exports ———
-  /api/v1/doctor/me/patients/{id}/fiche.pdf:
-    get: { summary: Longitudinal patient fiche (LLM narrative + clinician-review tag), parameters: [{ $ref: "#/components/parameters/Id" }], responses: { "200": { description: application/pdf } } }
-  /api/v1/doctor/me/encounters/{id}/diagnostic.pdf:
-    get: { summary: Diagnostic bundle PDF, parameters: [{ $ref: "#/components/parameters/Id" }], responses: { "200": { description: application/pdf } } }
-  /api/v1/doctor/me/patient-reports/{id}/report.pdf:
-    get: { summary: Patient report PDF (doctor side), parameters: [{ $ref: "#/components/parameters/Id" }], responses: { "200": { description: application/pdf } } }
-  /api/v1/patient/me/reports/{id}/report.pdf:
-    get: { summary: Own report PDF (patient side), parameters: [{ $ref: "#/components/parameters/Id" }], responses: { "200": { description: application/pdf } } }
-  # ——— Onboarding / profile setup (V14) ———
-  /api/v1/account/me/completion:
-    get: { summary: Role-scoped profile completeness checklist (admin exempt; doctors get rules count) , responses: { "200": { description: role, complete, missing[], avatar, rules? } } }
+      tags:
+      - 11 · Grounded assistant
+      summary: Ask the ops assistant
+      description: Counters and statuses only; no clinical rows are exposed.
+      operationId: adminAsk
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AskInput'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/admin/guidelines:
+    get:
+      tags:
+      - 15 · Guideline corpus (NLP / RAG)
+      summary: List guideline documents
+      description: Organization corpus with status, source metadata and chunk counts. Admin only.
+      operationId: documents
+      parameters:
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: {}
+    post:
+      tags:
+      - 15 · Guideline corpus (NLP / RAG)
+      summary: Register a guideline document
+      description: 'Creates DRAFT (or APPROVED) metadata: title, publisher, year, edition, URL, licence. Nothing is retrievable
+        until APPROVED.'
+      operationId: create_2
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DocumentInput'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/admin/guidelines/{id}/import:
+    post:
+      tags:
+      - 15 · Guideline corpus (NLP / RAG)
+      summary: Import guideline text (auto-chunk)
+      description: 'Section-aware v1 chunker: 400–800 estimated tokens, 80–120 overlap, headings preserved. Returns the chunk
+        count. The research worker may post its own chunks instead.'
+      operationId: importText
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ImportInput'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/admin/guidelines/{id}/chunks:
+    get:
+      tags:
+      - 15 · Guideline corpus (NLP / RAG)
+      summary: List chunks
+      description: Chunk metadata with a 400-character preview, ordered by ordinal.
+      operationId: chunks
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: {}
+    post:
+      tags:
+      - 15 · Guideline corpus (NLP / RAG)
+      summary: Add a chunk explicitly
+      description: 'For the research worker''s own chunker: section, ordinal, content, optional recommendation strength. Content
+        is hashed.'
+      operationId: addChunk
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChunkInput'
+        required: true
+      responses:
+        '200':
+          description: OK
+  /api/v1/account/password:
+    post:
+      tags:
+      - 01 · Authentication & account
+      summary: Change password
+      description: Requires the current password; increments token_version so every existing session is signed out.
+      operationId: password
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordChange'
+        required: true
+      responses:
+        '200':
+          description: OK
+  /api/v1/account/password-reset:
+    post:
+      tags:
+      - 01 · Authentication & account
+      summary: Request a reset code
+      description: 'Enumeration-safe: the response is identical whether or not the address exists. 3 requests per 10 minutes;
+        30-minute single-use code delivered to the local outbox.'
+      operationId: request_1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResetRequest'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+      security: []
+  /api/v1/account/password-confirm:
+    post:
+      tags:
+      - 01 · Authentication & account
+      summary: Complete a password reset
+      description: Validates the one-time code, enforces the strong-password policy and signs out every session.
+      operationId: confirm
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResetConfirm'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+      security: []
   /api/v1/account/me/publish:
-    post: { summary: Doctor publish/unpublish in directory (complete profile required to publish), responses: { "200": { description: accepting }, "409": { description: checklist incomplete } } }
+    post:
+      tags:
+      - 01 · Authentication & account
+      summary: Publish to the patient directory
+      description: Doctors only; requires a complete checklist. Audited.
+      operationId: publish
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublishInput'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
   /api/v1/account/me/avatar:
     post:
-      summary: Upload profile picture (JPEG/PNG/WebP <= 8 MB; replaces old)
-      requestBody: { required: true, content: { multipart/form-data: { schema: { type: object, properties: { file: { type: string, format: binary } } } } } }
-      responses: { "200": { description: Stored }, "400": { description: Unsupported } }
-    delete: { summary: Remove profile picture, responses: { "200": { description: Removed } } }
-  /api/v1/account/avatar/{userId}:
-    get: { summary: Read profile picture inline (same organization), parameters: [{ $ref: "#/components/parameters/Id" }], responses: { "200": { description: image bytes }, "404": { description: none / cross-org } } }
-  # ——— Password reset (V15) ———
-  /api/v1/account/password-reset:
-    post: { summary: Request reset code (enumeration-safe; 3/hour; 30-minute one-time code; delivered to local outbox), security: [], requestBody: { required: true, content: { application/json: { schema: { type: object, required: [email], properties: { email: { type: string } } } } } }, responses: { "200": { description: Always {status:sent} } } }
-  /api/v1/account/password-confirm:
-    post: { summary: Complete reset (bumps token_version; all sessions signed out), security: [], requestBody: { required: true, content: { application/json: { schema: { type: object, required: [email, token, newPassword], properties: { email: { type: string }, token: { type: string }, newPassword: { type: string } } } } } }, responses: { "200": { description: changed }, "400": { description: invalid/expired code } } }
-  /api/v1/dev/outbox:
-    get: { summary: "[aeris.dev-tools=true, ADMIN only] Local prototype outbox (no SMTP yet)", parameters: [{ name: email, in: query, schema: { type: string } }], responses: { "200": { description: rows }, "404": { description: dev tools disabled } } }
-  # ——— Availability addons ———
-  /api/v1/doctor/me/availability/day:
-    get: { summary: One calendar day of créneaux with booked patient/status, parameters: [{ name: date, in: query, required: false, schema: { type: string, format: date } }], responses: { "200": { description: date + slots[] } } }
+      tags:
+      - 01 · Authentication & account
+      summary: Upload a profile picture
+      description: multipart/form-data; JPEG, PNG or WebP up to 8 MB. Replaces the previous file.
+      operationId: avatar
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file:
+                  type: string
+                  format: binary
+              required:
+              - file
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+    delete:
+      tags:
+      - 01 · Authentication & account
+      summary: Remove my profile picture
+      description: Deletes the stored file and clears the reference.
+      operationId: removeAvatar
+      responses:
+        '200':
+          description: OK
+  /api/v1/patient/me/notifications/{id}/read:
+    patch:
+      tags:
+      - 12 · Notifications, templates & digest
+      summary: Mark a patient notification read
+      description: Own notifications only.
+      operationId: patientMarkRead
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/patient/me/context/{id}:
+    delete:
+      tags:
+      - 07 · Patient portal
+      summary: Retract background context
+      description: Soft retraction; own entries only.
+      operationId: retract
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+    patch:
+      tags:
+      - 07 · Patient portal
+      summary: Edit background context
+      description: Own entries only; versioned.
+      operationId: edit
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EditInput'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/patient/me/appointments/{id}:
+    patch:
+      tags:
+      - 05 · Scheduling
+      summary: Patient appointment decision
+      description: Accept a proposed slot or cancel.
+      operationId: patientDecision
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Decision'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/doctor/me/threads/{id}:
+    get:
+      tags:
+      - 16 · Care-team messages
+      summary: Read a patient conversation
+      description: Includes frozen attachments with their provenance. Audited.
+      operationId: doctorThread
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+    patch:
+      tags:
+      - 16 · Care-team messages
+      summary: Close or reopen a conversation
+      description: Closed conversations accept no new patient messages.
+      operationId: doctorStatus
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ThreadStatusInput'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
   /api/v1/doctor/me/slots/{id}/state:
     patch:
-      summary: Toggle créneau OPEN<->BLOCKED (booked slots refuse)
-      parameters: [{ $ref: "#/components/parameters/Id" }]
-      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [state], properties: { state: { type: string, enum: [OPEN, BLOCKED] } } } } } }
-      responses: { "200": { description: Toggled }, "409": { description: Already / booked } }
-  /api/v1/doctor/me/slots/batch-state:
-    post: { summary: Batch drag-select state change (owned only; booked skipped; one audited event), requestBody: { required: true, content: { application/json: { schema: { type: object, required: [ids, state] } } } }, responses: { "200": { description: updated[] + skipped[] } } }
-  # ——— Care discovery (V12) ———
-  /api/v1/doctors/me/directory:
-    get: { summary: Published directory (distance/rating/next_available/open_week), responses: { "200": { description: rows } } }
+      tags:
+      - 05 · Scheduling
+      summary: Toggle a créneau
+      description: OPEN to BLOCKED and back. Booked slots refuse the change.
+      operationId: setSlotState
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SlotState'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/doctor/me/refills/{id}:
+    patch:
+      tags:
+      - 07 · Patient portal
+      summary: Decide a refill
+      description: Approve or decline with a clinician note; audited.
+      operationId: decide
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DecisionInput'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/doctor/me/prescriptions/{id}:
+    delete:
+      tags:
+      - 03 · Doctor — diagnoses & prescriptions
+      summary: Void a prescription
+      description: Soft void with audit; never a physical delete.
+      operationId: voidPrescription
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+    patch:
+      tags:
+      - 03 · Doctor — diagnoses & prescriptions
+      summary: Edit a prescription
+      description: Only drafts; signed prescriptions are immutable.
+      operationId: editPrescription
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PrescriptionInput'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/doctor/me/notifications/{id}/read:
+    patch:
+      tags:
+      - 12 · Notifications, templates & digest
+      summary: Mark a doctor notification read
+      description: Own notifications only.
+      operationId: doctorMarkRead
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/doctor/me/note-templates/{id}:
+    delete:
+      tags:
+      - 14 · Clinical templates
+      summary: Delete a note template
+      description: Author-owned templates only.
+      operationId: delete
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+    patch:
+      tags:
+      - 14 · Clinical templates
+      summary: Edit a note template
+      description: Author-owned templates only.
+      operationId: edit_1
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TemplateInput'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/doctor/me/encounters/{id}:
+    get:
+      tags:
+      - 02 · Doctor — encounters
+      summary: Open the clinical chart
+      description: Aggregated chart (vitals, notes, diagnoses, prescriptions, imaging, audio, context, events, flags). Assigned
+        only.
+      operationId: chart
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+    patch:
+      tags:
+      - 02 · Doctor — encounters
+      summary: Update an encounter
+      description: Optimistic version check on editable fields.
+      operationId: update
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateInput'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/doctor/me/diagnoses/{id}:
+    delete:
+      tags:
+      - 03 · Doctor — diagnoses & prescriptions
+      summary: Retract a diagnosis
+      description: Soft retraction; the row is never physically deleted.
+      operationId: retractDiagnosis
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+    patch:
+      tags:
+      - 03 · Doctor — diagnoses & prescriptions
+      summary: Edit a diagnosis
+      description: Optimistic version check; only the authoring doctor and open states.
+      operationId: editDiagnosis
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DiagnosisInput'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/doctor/me/availability/rules/{id}:
+    delete:
+      tags:
+      - 04 · Doctor — availability
+      summary: Delete a weekly rule
+      description: Stops future generation; existing slots are preserved.
+      operationId: deleteRule
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+    patch:
+      tags:
+      - 04 · Doctor — availability
+      summary: Edit a weekly rule
+      description: Versioned update; future generation follows the new rule.
+      operationId: editRule
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RuleEdit'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/doctor/me/appointments/{id}:
+    patch:
+      tags:
+      - 05 · Scheduling
+      summary: Decide an appointment
+      description: Confirm, decline or propose another slot.
+      operationId: doctorDecision
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Decision'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/admin/users/{id}/status:
+    patch:
+      tags:
+      - 10 · Administrator
+      summary: Enable or disable an account
+      description: Disabling takes effect on the next request because roles are re-checked against the database.
+      operationId: status
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Status'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/admin/guidelines/{id}:
+    delete:
+      tags:
+      - 15 · Guideline corpus (NLP / RAG)
+      summary: Delete a guideline document
+      description: Removes the document and its chunks. Prefer RETIRED for anything that was ever approved.
+      operationId: delete_1
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+    patch:
+      tags:
+      - 15 · Guideline corpus (NLP / RAG)
+      summary: Update a guideline document
+      description: Metadata and lifecycle status (DRAFT → APPROVED → RETIRED). Every change is audited.
+      operationId: update_1
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DocumentPatch'
+        required: true
+      responses:
+        '200':
+          description: OK
+  /api/v1/account/me:
+    get:
+      tags:
+      - 01 · Authentication & account
+      summary: Current account
+      description: Role-scoped profile projection including avatar presence and doctor directory state.
+      operationId: me
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+    patch:
+      tags:
+      - 01 · Authentication & account
+      summary: Update my profile
+      description: Role-scoped fields only (patient contacts vs doctor professional fields). Audited.
+      operationId: update_2
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Profile'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/patient/me/timeline:
+    get:
+      tags:
+      - 17 · Care overview
+      summary: My care timeline
+      description: Released visit summaries, shared diagnoses and prescriptions, appointments, refills, symptom guides and
+        conversations, newest first. Never includes unreleased clinical content.
+      operationId: timeline
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: {}
+  /api/v1/patient/me/threads/{id}:
+    get:
+      tags:
+      - 16 · Care-team messages
+      summary: Read a conversation
+      description: Marks my care team's messages as read.
+      operationId: patientThread
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/patient/me/reports:
+    get:
+      tags:
+      - 07 · Patient portal
+      summary: My symptom reports
+      description: Own reports with sharing state.
+      operationId: myReports
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: {}
+  /api/v1/patient/me/reports/{id}/report.pdf:
+    get:
+      tags:
+      - 06 · Doctor — patients & documents
+      summary: My report (PDF, patient)
+      description: Own report only.
+      operationId: myReportPdf
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: Binary document
+          content:
+            application/pdf: {}
+  /api/v1/patient/me/records:
+    get:
+      tags:
+      - 03 · Doctor — diagnoses & prescriptions
+      summary: My records
+      description: Released summaries, confirmed released diagnoses and signed released prescriptions only.
+      operationId: myRecords
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/patient/me/records/{releaseId}/visit.pdf:
+    get:
+      tags:
+      - 06 · Doctor — patients & documents
+      summary: My visit fiche (PDF)
+      description: The released visit explainer with the diagnoses and prescriptions shared for that visit. Own records only.
+      operationId: myVisitPdf
+      parameters:
+      - name: releaseId
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: Binary document
+          content:
+            application/pdf: {}
+  /api/v1/patient/me/records/{releaseId}/print:
+    get:
+      tags:
+      - 07 · Patient portal
+      summary: Printable visit summary
+      description: HTML print view of a released summary; own records only.
+      operationId: print
+      parameters:
+      - name: releaseId
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: Binary document
+          content:
+            text/html: {}
+  /api/v1/patient/me/prescriptions/{id}/prescription.pdf:
+    get:
+      tags:
+      - 06 · Doctor — patients & documents
+      summary: My prescription (PDF)
+      description: Signed prescriptions shared with the caller only.
+      operationId: myPrescriptionPdf
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: Binary document
+          content:
+            application/pdf: {}
+  /api/v1/patient/me/notifications:
+    get:
+      tags:
+      - 12 · Notifications, templates & digest
+      summary: Patient notifications
+      description: Backend-owned, calm copy; newest first.
+      operationId: patientNotifications
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/patient/me/health-summary.pdf:
+    get:
+      tags:
+      - 06 · Doctor — patients & documents
+      summary: My health summary (PDF)
+      description: The caller's own profile, care team, background, shared diagnoses and prescriptions, visits, appointments
+        and home readings. Released content only.
+      operationId: healthSummaryPdf
+      responses:
+        '200':
+          description: Binary document
+          content:
+            application/pdf: {}
+  /api/v1/patient/me/care-team:
+    get:
+      tags:
+      - 03 · Doctor — diagnoses & prescriptions
+      summary: My care team
+      description: Assigned, active clinicians for the caller.
+      operationId: careTeam
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: {}
+  /api/v1/nurse/me/media/{resource}/{id}:
+    get:
+      tags:
+      - 09 · Nurse
+      summary: Read evidence (nursing)
+      description: Scope-checked stream for assigned encounters.
+      operationId: download
+      parameters:
+      - name: resource
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: string
+                format: binary
+  /api/v1/nurse/me/encounters/{id}:
+    get:
+      tags:
+      - 09 · Nurse
+      summary: Nursing encounter view
+      description: Read-only chart for an assigned encounter.
+      operationId: chart_1
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/doctors:
+    get:
+      tags:
+      - 08 · Care discovery
+      summary: Legacy doctor list
+      description: Simple published-doctor projection. Prefer /doctors/me/directory.
+      operationId: all
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: {}
+  /api/v1/doctors/{id}/slots:
+    get:
+      tags:
+      - 08 · Care discovery
+      summary: Open slots for a doctor
+      description: OPEN slots only, next 100, organization-scoped.
+      operationId: slots
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: {}
   /api/v1/doctors/{id}/details:
-    get: { summary: Doctor profile + reviews + next slots, parameters: [{ $ref: "#/components/parameters/Id" }], responses: { "200": { description: details }, "404": { description: cross-org } } }
+    get:
+      tags:
+      - 08 · Care discovery
+      summary: Doctor details
+      description: Full profile, reviews, OPEN slots and next availability. Audited read.
+      operationId: details
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/doctors/me/directory:
+    get:
+      tags:
+      - 08 · Care discovery
+      summary: Care directory
+      description: Published doctors with ratings, location, distance inputs and the next available créneau.
+      operationId: patientDirectory
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: {}
+  /api/v1/doctor/me/worklist:
+    get:
+      tags:
+      - 17 · Care overview
+      summary: Decisions pending
+      description: Unsigned prescriptions, working diagnoses, decided encounters not yet shared, unread patient messages,
+        pending refills and appointment requests, plus open encounters without vitals in the last 6 hours.
+      operationId: worklist
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/doctor/me/refills:
+    get:
+      tags:
+      - 07 · Patient portal
+      summary: Refill inbox
+      description: Requests for the caller's patients.
+      operationId: inbox
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: {}
+  /api/v1/doctor/me/prescriptions/{id}/prescription.pdf:
+    get:
+      tags:
+      - 06 · Doctor — patients & documents
+      summary: Prescription (PDF, doctor)
+      description: Signed prescription on an assigned encounter. 409 for drafts and voided prescriptions.
+      operationId: prescriptionPdfForDoctor
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: Binary document
+          content:
+            application/pdf: {}
+  /api/v1/doctor/me/patients:
+    get:
+      tags:
+      - 06 · Doctor — patients & documents
+      summary: Patient roster
+      description: Patients assigned to the caller.
+      operationId: roster
+      parameters:
+      - name: q
+        in: query
+        required: false
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: {}
+  /api/v1/doctor/me/patients/{id}:
+    get:
+      tags:
+      - 06 · Doctor — patients & documents
+      summary: Longitudinal patient fiche
+      description: 'Assigned patients only: context, vitals, shared reports and encounter history.'
+      operationId: fiche
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/doctor/me/patients/{id}/fiche.pdf:
+    get:
+      tags:
+      - 06 · Doctor — patients & documents
+      summary: Patient fiche (PDF)
+      description: Branded A4 longitudinal fiche. AI narrative is grounded or explicitly unavailable; never invented.
+      operationId: fichePdf
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: Binary document
+          content:
+            application/pdf: {}
+  /api/v1/doctor/me/patient-reports:
+    get:
+      tags:
+      - 07 · Patient portal
+      summary: Shared report inbox
+      description: Reports shared with the caller by their patients.
+      operationId: sharedInbox
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: {}
+  /api/v1/doctor/me/patient-reports/{id}:
+    get:
+      tags:
+      - 07 · Patient portal
+      summary: Shared report detail
+      description: Assigned patients only.
+      operationId: sharedReport
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/doctor/me/patient-reports/{id}/report.pdf:
+    get:
+      tags:
+      - 06 · Doctor — patients & documents
+      summary: Shared report (PDF, doctor)
+      description: Doctor-side rendering of a shared patient report.
+      operationId: sharedReportPdf
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: Binary document
+          content:
+            application/pdf: {}
+  /api/v1/doctor/me/notifications:
+    get:
+      tags:
+      - 12 · Notifications, templates & digest
+      summary: Doctor notifications
+      description: Backend-owned notifications for the caller.
+      operationId: doctorNotifications
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/doctor/me/media/{resource}/{id}:
+    get:
+      tags:
+      - 06 · Doctor — patients & documents
+      summary: Read stored evidence
+      description: Scope-checked stream for imaging/audio belonging to the caller's encounters.
+      operationId: download_1
+      parameters:
+      - name: resource
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: string
+                format: binary
+  /api/v1/doctor/me/encounters/{id}/visit.pdf:
+    get:
+      tags:
+      - 06 · Doctor — patients & documents
+      summary: Visit fiche (PDF, doctor)
+      description: Exactly what the patient received for this encounter. 409 until the visit summary is shared.
+      operationId: visitPdfForDoctor
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: Binary document
+          content:
+            application/pdf: {}
+  /api/v1/doctor/me/encounters/{id}/entities:
+    get:
+      tags:
+      - 15 · Guideline corpus (NLP / RAG)
+      summary: Read encounter entities
+      description: All stored entities for a doctor's assigned encounter, grouped by note.
+      operationId: encounterEntities
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: {}
+  /api/v1/doctor/me/encounters/{id}/diagnostic.pdf:
+    get:
+      tags:
+      - 06 · Doctor — patients & documents
+      summary: Diagnostic document (PDF)
+      description: Encounter bundle with vitals, flags, diagnoses and plan. Assigned only.
+      operationId: diagnosticPdf
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: Binary document
+          content:
+            application/pdf: {}
+  /api/v1/doctor/me/digest:
+    get:
+      tags:
+      - 12 · Notifications, templates & digest
+      summary: Daily digest
+      description: Assigned-encounter counters and recent activity for the caller.
+      operationId: digest
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/doctor/me/availability:
+    get:
+      tags:
+      - 04 · Doctor — availability
+      summary: Availability board
+      description: Weekly rules, unavailability periods and the generated horizon of slots.
+      operationId: board
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/doctor/me/availability/day:
+    get:
+      tags:
+      - 04 · Doctor — availability
+      summary: Calendar day view
+      description: Returns the créneaux for one date with booked patient/status, so the doctor can toggle availability.
+      operationId: day
+      parameters:
+      - name: date
+        in: query
+        required: false
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/doctor/me/appointments:
+    get:
+      tags:
+      - 05 · Scheduling
+      summary: Doctor appointments
+      description: Appointments for the caller, newest first.
+      operationId: doctorAppointments
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: {}
+  /api/v1/dev/outbox:
+    get:
+      tags:
+      - 01 · Authentication & account
+      summary: My local mail outbox
+      description: Development only (aeris.dev-tools). Returns the latest outbox messages addressed to the calling administrator.
+      operationId: outbox
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: {}
+  /api/v1/admin/audit:
+    get:
+      tags:
+      - 10 · Administrator
+      summary: Query the audit trail
+      description: Filterable by action and actor; organization-scoped.
+      operationId: audit
+      parameters:
+      - name: action
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: actorId
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: {}
+  /api/v1/admin/audit/export:
+    get:
+      tags:
+      - 10 · Administrator
+      summary: Export audit trail (CSV)
+      description: Organization-scoped CSV download; the export itself is audited.
+      operationId: auditExport
+      parameters:
+      - name: action
+        in: query
+        required: false
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Binary document
+          content:
+            text/csv: {}
+  /api/v1/account/me/completion:
+    get:
+      tags:
+      - 01 · Authentication & account
+      summary: Profile completeness
+      description: Role-scoped checklist. Doctors also receive the count of active weekly availability rules.
+      operationId: completion
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/account/avatar/{userId}:
+    get:
+      tags:
+      - 01 · Authentication & account
+      summary: Read a profile picture
+      description: Same organization only; returned inline with the stored content type.
+      operationId: avatar_1
+      parameters:
+      - name: userId
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: string
+                format: binary
+  /api/v1/patient/me/vitals/{id}:
+    delete:
+      tags:
+      - 07 · Patient portal
+      summary: Delete a vital entry
+      description: Own entries only.
+      operationId: removeVital
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+  /api/v1/doctor/me/slots/{id}:
+    delete:
+      tags:
+      - 05 · Scheduling
+      summary: Remove an open slot
+      description: Only OPEN slots can be removed; reserved slots require resolving the appointment.
+      operationId: blockSlot
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+  /api/v1/doctor/me/availability/unavailability/{id}:
+    delete:
+      tags:
+      - 04 · Doctor — availability
+      summary: Remove an unavailability period
+      description: Future generation may refill the period.
+      operationId: deleteUnavailability
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/v1/admin/specialties/{id}:
+    delete:
+      tags:
+      - 10 · Administrator
+      summary: Remove a specialty
+      description: Refused when any doctor profile still references it.
+      operationId: removeSpecialty
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+  /api/v1/admin/guidelines/chunks/{chunkId}:
+    delete:
+      tags:
+      - 15 · Guideline corpus (NLP / RAG)
+      summary: Delete a chunk
+      description: Removes a single chunk (e.g. a bad OCR block). Audited.
+      operationId: deleteChunk
+      parameters:
+      - name: chunkId
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+components:
+  schemas:
+    VitalInput:
+      type: object
+      properties:
+        type:
+          type: string
+          minLength: 1
+        value:
+          type: number
+          format: double
+        deviceNote:
+          type: string
+          maxLength: 120
+          minLength: 0
+        recordedAt:
+          type: string
+          minLength: 1
+      required:
+      - recordedAt
+      - type
+      - value
+    Attachment:
+      type: object
+      properties:
+        kind:
+          type: string
+          minLength: 1
+          pattern: ASSISTANT_ANSWER|SYMPTOM_REPORT|VITALS_SNAPSHOT
+        ref:
+          type: integer
+          format: int64
+      required:
+      - kind
+    PatientThreadInput:
+      type: object
+      properties:
+        doctorId:
+          type: integer
+          format: int64
+        subject:
+          type: string
+          maxLength: 160
+          minLength: 3
+        body:
+          type: string
+          maxLength: 4000
+          minLength: 0
+        attachment:
+          $ref: '#/components/schemas/Attachment'
+      required:
+      - body
+      - doctorId
+      - subject
+    MessageInput:
+      type: object
+      properties:
+        body:
+          type: string
+          maxLength: 4000
+          minLength: 0
+        attachment:
+          $ref: '#/components/schemas/Attachment'
+      required:
+      - body
+    ShareInput:
+      type: object
+      properties:
+        doctorId:
+          type: integer
+          format: int64
+    ReportInput:
+      type: object
+      properties:
+        symptoms:
+          type: array
+          items:
+            type: string
+          minItems: 1
+        durationDays:
+          type: integer
+          format: int32
+          maximum: 365
+          minimum: 0
+        note:
+          type: string
+          maxLength: 500
+          minLength: 0
+      required:
+      - durationDays
+      - symptoms
+    RefillInput:
+      type: object
+      properties:
+        doctorId:
+          type: integer
+          format: int64
+        medicationName:
+          type: string
+          maxLength: 240
+          minLength: 2
+        note:
+          type: string
+          maxLength: 500
+          minLength: 0
+      required:
+      - doctorId
+      - medicationName
+    EntryInput:
+      type: object
+      properties:
+        category:
+          type: string
+          maxLength: 16
+          minLength: 3
+        label:
+          type: string
+          maxLength: 160
+          minLength: 2
+        detail:
+          type: string
+          maxLength: 1000
+          minLength: 0
+      required:
+      - category
+      - label
+    AskInput:
+      type: object
+      properties:
+        message:
+          type: string
+          maxLength: 800
+          minLength: 4
+        encounterId:
+          type: integer
+          format: int64
+      required:
+      - message
+    BookRequest:
+      type: object
+      properties:
+        slotId:
+          type: integer
+          format: int64
+        reason:
+          type: string
+          maxLength: 500
+          minLength: 5
+      required:
+      - reason
+      - slotId
+    IntakeInput:
+      type: object
+      properties:
+        patientId:
+          type: integer
+          format: int64
+        chiefComplaint:
+          type: string
+          maxLength: 500
+          minLength: 4
+        visitType:
+          type: string
+          maxLength: 24
+          minLength: 0
+        occurredAt:
+          type: string
+          maxLength: 32
+          minLength: 0
+      required:
+      - chiefComplaint
+      - patientId
+    AttachResponse:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        status:
+          type: string
+        contentType:
+          type: string
+        originalName:
+          type: string
+        fileSizeBytes:
+          type: integer
+          format: int64
+    DoctorThreadInput:
+      type: object
+      properties:
+        patientId:
+          type: integer
+          format: int64
+        subject:
+          type: string
+          maxLength: 160
+          minLength: 3
+        body:
+          type: string
+          maxLength: 4000
+          minLength: 0
+        encounterId:
+          type: integer
+          format: int64
+      required:
+      - body
+      - patientId
+      - subject
+    SlotRequest:
+      type: object
+      properties:
+        startsAt:
+          type: string
+          format: date-time
+        zoneId:
+          type: string
+          minLength: 1
+      required:
+      - startsAt
+      - zoneId
+    BatchState:
+      type: object
+      properties:
+        ids:
+          type: array
+          items:
+            type: integer
+            format: int64
+          minItems: 1
+        state:
+          type: string
+          minLength: 1
+      required:
+      - ids
+      - state
+    PrescriptionInput:
+      type: object
+      properties:
+        encounterId:
+          type: integer
+          format: int64
+        itemName:
+          type: string
+          maxLength: 240
+          minLength: 0
+        doseText:
+          type: string
+          maxLength: 160
+          minLength: 0
+        routeText:
+          type: string
+          maxLength: 100
+          minLength: 0
+        frequencyText:
+          type: string
+          maxLength: 160
+          minLength: 0
+        durationText:
+          type: string
+          maxLength: 160
+          minLength: 0
+        instructions:
+          type: string
+          maxLength: 500
+          minLength: 0
+      required:
+      - encounterId
+      - itemName
+    EntityBatch:
+      type: object
+      properties:
+        modelVersion:
+          type: string
+          maxLength: 80
+          minLength: 0
+        entities:
+          type: array
+          items:
+            $ref: '#/components/schemas/EntityItem'
+          minItems: 1
+      required:
+      - entities
+      - modelVersion
+    EntityItem:
+      type: object
+      properties:
+        type:
+          type: string
+          maxLength: 60
+          minLength: 0
+        text:
+          type: string
+          maxLength: 400
+          minLength: 0
+        normalized:
+          type: string
+          maxLength: 400
+          minLength: 0
+        negation:
+          type: boolean
+        uncertainty:
+          type: boolean
+        temporality:
+          type: string
+          maxLength: 40
+          minLength: 0
+        section:
+          type: string
+          maxLength: 120
+          minLength: 0
+        startOffset:
+          type: integer
+          format: int32
+        endOffset:
+          type: integer
+          format: int32
+        confidence:
+          type: number
+          format: double
+      required:
+      - text
+      - type
+    TemplateInput:
+      type: object
+      properties:
+        title:
+          type: string
+          maxLength: 120
+          minLength: 2
+        body:
+          type: string
+          maxLength: 10000
+          minLength: 4
+        visitType:
+          type: string
+          maxLength: 24
+          minLength: 0
+      required:
+      - body
+      - title
+    CreateInput:
+      type: object
+      properties:
+        patientId:
+          type: integer
+          format: int64
+        chiefComplaint:
+          type: string
+          maxLength: 500
+          minLength: 4
+        visitType:
+          type: string
+          maxLength: 24
+          minLength: 0
+        occurredAt:
+          type: string
+          maxLength: 32
+          minLength: 0
+        planText:
+          type: string
+          maxLength: 2000
+          minLength: 0
+      required:
+      - chiefComplaint
+      - patientId
+    ReleaseInput:
+      type: object
+      properties:
+        summary:
+          type: string
+          maxLength: 5000
+          minLength: 0
+        findings:
+          type: string
+          maxLength: 3000
+          minLength: 0
+        nextSteps:
+          type: string
+          maxLength: 3000
+          minLength: 0
+        warningSigns:
+          type: string
+          maxLength: 2000
+          minLength: 0
+      required:
+      - summary
+    ReassignInput:
+      type: object
+      properties:
+        newDoctorId:
+          type: integer
+          format: int64
+        reason:
+          type: string
+          maxLength: 400
+          minLength: 8
+      required:
+      - newDoctorId
+      - reason
+    NoteInput:
+      type: object
+      properties:
+        body:
+          type: string
+          maxLength: 20000
+          minLength: 5
+      required:
+      - body
+    LetterDraftInput:
+      type: object
+      properties:
+        kind:
+          type: string
+          minLength: 1
+          pattern: REFERRAL|HANDOFF|ATTENDANCE
+        recipient:
+          type: string
+          maxLength: 160
+          minLength: 0
+        purpose:
+          type: string
+          maxLength: 400
+          minLength: 0
+      required:
+      - kind
+    LetterInput:
+      type: object
+      properties:
+        kind:
+          type: string
+          minLength: 1
+          pattern: REFERRAL|HANDOFF|ATTENDANCE
+        recipient:
+          type: string
+          maxLength: 160
+          minLength: 0
+        subject:
+          type: string
+          maxLength: 160
+          minLength: 0
+        body:
+          type: string
+          maxLength: 6000
+          minLength: 0
+        assistantDrafted:
+          type: boolean
+      required:
+      - body
+      - kind
+      - subject
+    DiagnosisInput:
+      type: object
+      properties:
+        encounterId:
+          type: integer
+          format: int64
+        description:
+          type: string
+          maxLength: 240
+          minLength: 0
+        codeSystem:
+          type: string
+          maxLength: 40
+          minLength: 0
+        code:
+          type: string
+          maxLength: 40
+          minLength: 0
+        status:
+          type: string
+          minLength: 1
+      required:
+      - description
+      - encounterId
+      - status
+    UnavailabilityInput:
+      type: object
+      properties:
+        startsAt:
+          type: string
+        endsAt:
+          type: string
+        reason:
+          type: string
+          maxLength: 240
+          minLength: 0
+      required:
+      - endsAt
+      - startsAt
+    RuleInput:
+      type: object
+      properties:
+        weekday:
+          type: integer
+          format: int32
+          maximum: 7
+          minimum: 1
+        startMinute:
+          type: integer
+          format: int32
+          maximum: 1439
+          minimum: 0
+        endMinute:
+          type: integer
+          format: int32
+          maximum: 1440
+          minimum: 1
+        slotMinutes:
+          type: integer
+          format: int32
+          maximum: 120
+          minimum: 10
+        zoneId:
+          type: string
+        effectiveFrom:
+          type: string
+        effectiveTo:
+          type: string
+      required:
+      - endMinute
+      - slotMinutes
+      - startMinute
+      - weekday
+      - zoneId
+    Register:
+      type: object
+      properties:
+        email:
+          type: string
+        password:
+          type: string
+        displayName:
+          type: string
+        birthDate:
+          type: string
+    Refresh:
+      type: object
+      properties:
+        refreshToken:
+          type: string
+    Login:
+      type: object
+      properties:
+        email:
+          type: string
+        password:
+          type: string
+    Provision:
+      type: object
+      properties:
+        email:
+          type: string
+        displayName:
+          type: string
+        role:
+          type: string
+        password:
+          type: string
+        specialtyId:
+          type: integer
+          format: int64
+        reason:
+          type: string
+    SpecialtyInput:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+      required:
+      - name
+    DocumentInput:
+      type: object
+      properties:
+        title:
+          type: string
+          maxLength: 240
+          minLength: 0
+        publisher:
+          type: string
+          maxLength: 160
+          minLength: 0
+        publicationYear:
+          type: integer
+          format: int32
+          maximum: 2100
+          minimum: 1900
+        edition:
+          type: string
+          maxLength: 80
+          minLength: 0
+        sourceUrl:
+          type: string
+          maxLength: 600
+          minLength: 0
+        licence:
+          type: string
+          maxLength: 160
+          minLength: 0
+        notes:
+          type: string
+          maxLength: 4000
+          minLength: 0
+        status:
+          type: string
+          pattern: DRAFT|APPROVED|RETIRED
+      required:
+      - title
+    ImportInput:
+      type: object
+      properties:
+        text:
+          type: string
+          maxLength: 400000
+          minLength: 40
+        section:
+          type: string
+          maxLength: 240
+          minLength: 0
+      required:
+      - text
+    ChunkInput:
+      type: object
+      properties:
+        ordinal:
+          type: integer
+          format: int32
+          minimum: 0
+        content:
+          type: string
+          maxLength: 20000
+          minLength: 0
+        section:
+          type: string
+          maxLength: 240
+          minLength: 0
+        strength:
+          type: string
+          maxLength: 80
+          minLength: 0
+      required:
+      - content
+      - ordinal
+    PasswordChange:
+      type: object
+      properties:
+        currentPassword:
+          type: string
+        newPassword:
+          type: string
+    ResetRequest:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+          minLength: 1
+      required:
+      - email
+    ResetConfirm:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+          minLength: 1
+        token:
+          type: string
+          minLength: 1
+        newPassword:
+          type: string
+          minLength: 1
+      required:
+      - email
+      - newPassword
+      - token
+    PublishInput:
+      type: object
+      properties:
+        accepting:
+          type: boolean
+      required:
+      - accepting
+    EditInput:
+      type: object
+      properties:
+        label:
+          type: string
+          maxLength: 160
+          minLength: 2
+        detail:
+          type: string
+          maxLength: 1000
+          minLength: 0
+        status:
+          type: string
+          maxLength: 10
+          minLength: 6
+      required:
+      - status
+    Decision:
+      type: object
+      properties:
+        action:
+          type: string
+          minLength: 1
+        proposedSlotId:
+          type: integer
+          format: int64
+        note:
+          type: string
+          maxLength: 500
+          minLength: 0
+      required:
+      - action
+    ThreadStatusInput:
+      type: object
+      properties:
+        status:
+          type: string
+          minLength: 1
+          pattern: OPEN|CLOSED
+      required:
+      - status
+    SlotState:
+      type: object
+      properties:
+        state:
+          type: string
+          minLength: 1
+      required:
+      - state
+    DecisionInput:
+      type: object
+      properties:
+        action:
+          type: string
+          minLength: 1
+        note:
+          type: string
+          maxLength: 500
+          minLength: 0
+      required:
+      - action
+    UpdateInput:
+      type: object
+      properties:
+        status:
+          type: string
+          maxLength: 16
+          minLength: 0
+        planText:
+          type: string
+          maxLength: 2000
+          minLength: 0
+        followUpAt:
+          type: string
+          maxLength: 32
+          minLength: 0
+        reason:
+          type: string
+          maxLength: 400
+          minLength: 0
+        version:
+          type: integer
+          format: int64
+    RuleEdit:
+      type: object
+      properties:
+        startMinute:
+          type: integer
+          format: int32
+        endMinute:
+          type: integer
+          format: int32
+        slotMinutes:
+          type: integer
+          format: int32
+        state:
+          type: string
+    Status:
+      type: object
+      properties:
+        active:
+          type: boolean
+        reason:
+          type: string
+    DocumentPatch:
+      type: object
+      properties:
+        title:
+          type: string
+          maxLength: 240
+          minLength: 0
+        publisher:
+          type: string
+          maxLength: 160
+          minLength: 0
+        publicationYear:
+          type: integer
+          format: int32
+          maximum: 2100
+          minimum: 1900
+        edition:
+          type: string
+          maxLength: 80
+          minLength: 0
+        sourceUrl:
+          type: string
+          maxLength: 600
+          minLength: 0
+        licence:
+          type: string
+          maxLength: 160
+          minLength: 0
+        notes:
+          type: string
+          maxLength: 4000
+          minLength: 0
+        status:
+          type: string
+          pattern: DRAFT|APPROVED|RETIRED
+    Profile:
+      type: object
+      properties:
+        displayName:
+          type: string
+        phone:
+          type: string
+        preferredLanguage:
+          type: string
+        emergencyContactName:
+          type: string
+        emergencyContactPhone:
+          type: string
+        publicBio:
+          type: string
+        languages:
+          type: string
+        locationLabel:
+          type: string
+        professionalTitle:
+          type: string
+        licenseNumber:
+          type: string
+        clinicName:
+          type: string
+        city:
+          type: string
+  securitySchemes:
+    bearerAuth:
+      type: http
+      description: Paste the access token returned by POST /api/v1/auth/login.
+      name: bearerAuth
+      scheme: bearer
+      bearerFormat: JWT

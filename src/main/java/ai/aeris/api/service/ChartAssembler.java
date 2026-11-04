@@ -15,7 +15,26 @@ public class ChartAssembler {
   private final JdbcTemplate db;
   public ChartAssembler(JdbcTemplate db) { this.db = db; }
 
+  /** Full clinician chart: evidence, decisions, context, timeline and the released summary. */
   public Map<String,Object> chartFor(Map<String,Object> encounter) {
+    Map<String,Object> out = baseChart(encounter);
+    long id = ((Number) encounter.get("id")).longValue();
+    var release = db.queryForList("select r.id,r.summary_text,r.findings_text,r.next_steps_text,r.warning_signs_text,date_format(r.released_at,'%Y-%m-%dT%TZ') as released_at,u.display_name as released_by from patient_release r join app_user u on u.id=r.released_by where r.encounter_id=?", id);
+    out.put("release", release.isEmpty() ? null : release.get(0));
+    return out;
+  }
+
+  /**
+   * Nursing chart. Nurses read evidence, vitals, context and the timeline but not
+   * clinician notes, diagnoses or prescriptions (dossier table 9).
+   */
+  public Map<String,Object> nursingChartFor(Map<String,Object> encounter) {
+    Map<String,Object> out = baseChart(encounter);
+    out.remove("notes"); out.remove("diagnoses"); out.remove("prescriptions"); out.remove("noteEntities");
+    return out;
+  }
+
+  private Map<String,Object> baseChart(Map<String,Object> encounter) {
     long id = ((Number) encounter.get("id")).longValue();
     long patientId = ((Number) encounter.get("patient_id")).longValue();
     Map<String,Object> out = new LinkedHashMap<>(encounter);

@@ -36,17 +36,17 @@ public class PrintController {
   ResponseEntity<String> print(@PathVariable long releaseId, Authentication auth) {
     long patient = care.actor(auth);
     Map<String,Object> release = care.one(
-      "select r.id,r.summary_text,date_format(r.released_at,'%Y-%m-%dT%TZ') as released_at,u.display_name as patient_name "
+      "select r.id,r.encounter_id,r.summary_text,r.findings_text,r.next_steps_text,r.warning_signs_text,date_format(r.released_at,'%Y-%m-%dT%TZ') as released_at,u.display_name as patient_name "
       + "from patient_release r join encounter e on e.id=r.encounter_id join app_user u on u.id=e.patient_id "
       + "where r.id=? and e.patient_id=?", releaseId, patient);
     care.audit(patient, "PATIENT_RECORD_PRINTED", "patient_release", releaseId);
     List<Map<String,Object>> diagnoses = care.db().queryForList(
       "select d.description,d.code_system,d.code,date_format(d.created_at,'%Y-%m-%d') as created_at from diagnosis d join encounter e on e.id=d.encounter_id "
-      + "where e.patient_id=? and d.status='CONFIRMED' and d.released_at is not null order by d.created_at desc", patient);
+      + "where e.patient_id=? and e.id=? and d.status='CONFIRMED' and d.released_at is not null order by d.created_at desc", patient, release.get("encounter_id"));
     List<Map<String,Object>> prescriptions = care.db().queryForList(
       "select i.item_name,i.dose_text,i.frequency_text,i.duration_text,i.instructions,date_format(p.signed_at,'%Y-%m-%d') as signed_at from prescription p "
       + "join prescription_item i on i.prescription_id=p.id join encounter e on e.id=p.encounter_id "
-      + "where e.patient_id=? and p.status='SIGNED' and p.released_at is not null order by p.signed_at desc", patient);
+      + "where e.patient_id=? and e.id=? and p.status='SIGNED' and p.released_at is not null order by p.signed_at desc", patient, release.get("encounter_id"));
     StringBuilder html = new StringBuilder();
     html.append("<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Aeris — visit summary</title><style>");
     html.append("body{font-family:Georgia,serif;color:#1c2b2b;margin:48px auto;max-width:720px;line-height:1.6}");
@@ -57,6 +57,9 @@ public class PrintController {
     html.append("<h1>Visit summary</h1><p class=\"meta\">Prepared for ").append(esc((String) release.get("patient_name")));
     html.append(" · released ").append(esc((String) release.get("released_at"))).append("</p>");
     html.append("<h2>Care-team summary</h2><p>").append(esc((String) release.get("summary_text"))).append("</p>");
+    section(html, "What we found", release.get("findings_text"));
+    section(html, "What happens next", release.get("next_steps_text"));
+    section(html, "Seek care urgently if", release.get("warning_signs_text"));
     if (!diagnoses.isEmpty()) {
       html.append("<h2>Confirmed diagnoses shared with you</h2><ul>");
       diagnoses.forEach(d -> {
@@ -79,5 +82,9 @@ public class PrintController {
     html.append("<div class=\"notice\"><strong>Educational summary only — not a diagnosis.</strong> This document reflects what your care team released through the Aeris research prototype (synthetic demonstration data). Contact your care team for medical decisions.</div>");
     html.append("</body></html>");
     return ResponseEntity.ok().contentType(new MediaType(MediaType.TEXT_HTML, StandardCharsets.UTF_8)).body(html.toString());
+  }
+  private void section(StringBuilder html, String title, Object text) {
+    if (text == null || String.valueOf(text).isBlank()) return;
+    html.append("<h2>").append(esc(title)).append("</h2><p>").append(esc(String.valueOf(text))).append("</p>");
   }
 }

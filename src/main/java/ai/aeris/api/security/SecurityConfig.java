@@ -52,7 +52,7 @@ public class SecurityConfig {
         .authorizeHttpRequests(auth -> auth
     .requestMatchers("/actuator/health", "/error", "/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
     .requestMatchers("/api/v1/auth/login", "/api/v1/auth/register", "/api/v1/auth/refresh", "/api/v1/auth/logout").permitAll()
-    .requestMatchers("/api/v1/account/me/**", "/api/v1/account/avatar/*").authenticated()
+    .requestMatchers("/api/v1/account/me/**", "/api/v1/account/avatar/*", "/api/v1/account/password").authenticated()
     .requestMatchers("/api/v1/account/password-reset", "/api/v1/account/password-confirm").permitAll()
             .requestMatchers(HttpMethod.GET, "/api/v1/doctors/**").hasAnyRole("PATIENT", "DOCTOR")
             .requestMatchers("/api/v1/patient/**").hasRole("PATIENT")

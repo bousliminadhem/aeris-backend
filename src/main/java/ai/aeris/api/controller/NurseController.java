@@ -68,7 +68,7 @@ public class NurseController {
     long nurse = care.actor(auth);
     Map<String,Object> encounter = nurseEncounter(id,nurse);
     care.audit(nurse,"NURSE_CHART_READ","encounter",id);
-    return chart.chartFor(encounter);
+    return chart.nursingChartFor(encounter);
   }
 
   @Operation(summary = "Register an encounter", description = "Intake fields only; nurses cannot diagnose or prescribe.")
@@ -80,10 +80,15 @@ public class NurseController {
     Instant occurred = (input.occurredAt()==null||input.occurredAt().isBlank())?Instant.now():parseInstant(input.occurredAt());
     if (occurred.isAfter(Instant.now().plus(5,ChronoUnit.HOURS))) throw new BadRequest("Encounter time cannot be in the future");
     care.one("select n.patient_id from nurse_patient_assignment n join app_user u on u.id=n.patient_id where n.nurse_id=? and n.patient_id=? and u.active=true",nurse,input.patientId());
-    long id = care.insert("insert into encounter(organization_id,patient_id,doctor_id,visit_type,status,chief_complaint,occurred_at) select u.organization_id,?,u.id,?,'OPEN',?,? from app_user u where u.id=?",
-      input.patientId(),visitType,input.chiefComplaint().trim(),Timestamp.from(occurred),input.patientId());
-    // The assigned clinician of record becomes the treating doctor; keep the assignment row consistent.
-    care.db().update("insert ignore into doctor_patient_assignment(doctor_id,patient_id) select e.doctor_id,e.patient_id from encounter e where e.id=?",id);
+    // The treating doctor is the patient's clinician of record: the assigned doctor who saw them most recently.
+    List<Map<String,Object>> doctors = care.db().queryForList(
+      "select a.doctor_id from doctor_patient_assignment a join app_user d on d.id=a.doctor_id and d.active=true "
+      + "left join encounter e on e.doctor_id=a.doctor_id and e.patient_id=a.patient_id "
+      + "where a.patient_id=? group by a.doctor_id order by max(e.occurred_at) is null, max(e.occurred_at) desc, a.doctor_id limit 1",input.patientId());
+    if (doctors.isEmpty()) throw new BadRequest("This patient has no assigned doctor yet. Ask an administrator to assign one.");
+    long doctor = ((Number) doctors.get(0).get("doctor_id")).longValue();
+    long id = care.insert("insert into encounter(organization_id,patient_id,doctor_id,visit_type,status,chief_complaint,occurred_at) select u.organization_id,?,?,?,'OPEN',?,? from app_user u where u.id=?",
+      input.patientId(),doctor,visitType,input.chiefComplaint().trim(),Timestamp.from(occurred),input.patientId());
     care.event(id,nurse,"ENCOUNTER_CREATED",visitType+" encounter registered by nursing",Json.write(Map.of("chiefComplaint",input.chiefComplaint().trim())));
     care.audit(nurse,"ENCOUNTER_REGISTERED","encounter",id);
     return Map.of("id",id,"status","OPEN");

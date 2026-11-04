@@ -59,7 +59,7 @@ public class ProfileSetupController {
     List<Map<String,Object>> missing = new ArrayList<>();
     if (role.equals("PATIENT")||role.equals("DOCTOR")) {
       String table = role.equals("PATIENT") ? "patient_profile" : "doctor_profile";
-      Map<String,Object> profile = care.one("select * from "+table+" where user_id=?",actor);
+      Map<String,Object> profile = care.one("select p.*,u.phone from "+table+" p join app_user u on u.id=p.user_id where p.user_id=?",actor);
       Map<String,String> fields = role.equals("PATIENT") ? PATIENT_FIELDS : DOCTOR_FIELDS;
       fields.forEach((key,label) -> {
         Object value = profile.get(key);

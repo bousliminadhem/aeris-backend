@@ -54,7 +54,10 @@ public class AccountController {
     String email=body.email()==null?"":body.email().trim().toLowerCase();
     throttle.check(email);
     List<Map<String,Object>> rows=db.queryForList("select id,email,display_name,role,password_hash,token_version from app_user where email=? and active=true",email);
-    if(rows.size()!=1 || rows.get(0).get("password_hash")==null || !passwords.matches(body.password()==null?"":body.password(),(String)rows.get(0).get("password_hash"))) {
+    String presented=body.password()==null?"":body.password();
+    // Unknown accounts still pay for one BCrypt comparison so response time does not reveal which emails exist.
+    String stored=rows.size()==1&&rows.get(0).get("password_hash")!=null?(String)rows.get(0).get("password_hash"):timingDecoy();
+    if(!passwords.matches(presented,stored)||rows.size()!=1) {
       throttle.failure(email);
       throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Invalid credentials");
     }
@@ -83,11 +86,21 @@ public class AccountController {
 
   @Operation(summary = "Rotate session", description = "Exchanges a valid refresh token for a new token pair. Reuse of a rotated token revokes the session family.")
 @SecurityRequirements
-  @PostMapping("/api/v1/auth/refresh") @Transactional
+  @PostMapping("/api/v1/auth/refresh") @Transactional(noRollbackFor = ResponseStatusException.class)
   Map<String,Object> refresh(@RequestBody Refresh body) {
     if(body.refreshToken()==null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
     var rows=db.queryForList("select s.id,s.user_id from refresh_session s join app_user u on u.id=s.user_id where s.token_hash=? and s.revoked_at is null and s.expires_at>UTC_TIMESTAMP(6) and u.active=true for update",hash(body.refreshToken()));
-    if(rows.size()!=1) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Session expired");
+    if(rows.size()!=1) {
+      // A rotated (already revoked) token being presented again signals theft: end every session of that account.
+      var reused=db.queryForList("select user_id from refresh_session where token_hash=? and revoked_at is not null",hash(body.refreshToken()));
+      if(!reused.isEmpty()) {
+        long victim=((Number)reused.get(0).get("user_id")).longValue();
+        db.update("update refresh_session set revoked_at=UTC_TIMESTAMP(6) where user_id=? and revoked_at is null",victim);
+        db.update("update app_user set token_version=token_version+1 where id=?",victim);
+        care.audit(victim,"REFRESH_REUSE_DETECTED","app_user",victim);
+      }
+      throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Session expired");
+    }
     long session=((Number)rows.get(0).get("id")).longValue(), user=((Number)rows.get(0).get("user_id")).longValue();
     db.update("update refresh_session set revoked_at=UTC_TIMESTAMP(6) where id=?",session);
     return issue(care.one("select id,email,display_name,role,token_version from app_user where id=?",user));
@@ -140,6 +153,12 @@ public class AccountController {
     String refresh=Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     db.update("insert into refresh_session(user_id,token_hash,expires_at) values (?,?,?)",id,hash(refresh),java.sql.Timestamp.from(now.plus(30,ChronoUnit.DAYS)));
     return Map.of("accessToken",access,"refreshToken",refresh,"expiresIn",900,"user",Map.of("id",id,"email",user.get("email"),"displayName",user.get("display_name"),"role",user.get("role")));
+  }
+  private volatile String decoyHash;
+  private String timingDecoy() {
+    String value=decoyHash;
+    if(value==null){value=passwords.encode("aeris-timing-decoy-"+random.nextInt());decoyHash=value;}
+    return value;
   }
   private String hash(String value) {
     try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8))); }
