@@ -13,12 +13,14 @@ import org.springframework.stereotype.Component;
 @Component
 public class ChartAssembler {
   private final JdbcTemplate db;
-  public ChartAssembler(JdbcTemplate db) { this.db = db; }
+  private final AudioAnalysisService audioAnalysis;
+  public ChartAssembler(JdbcTemplate db, AudioAnalysisService audioAnalysis) { this.db = db; this.audioAnalysis = audioAnalysis; }
 
   /** Full clinician chart: evidence, decisions, context, timeline and the released summary. */
   public Map<String,Object> chartFor(Map<String,Object> encounter) {
     Map<String,Object> out = baseChart(encounter);
     long id = ((Number) encounter.get("id")).longValue();
+    attachAudioAnalyses(out, id, true);
     var release = db.queryForList("select r.id,r.summary_text,r.findings_text,r.next_steps_text,r.warning_signs_text,date_format(r.released_at,'%Y-%m-%dT%TZ') as released_at,u.display_name as released_by from patient_release r join app_user u on u.id=r.released_by where r.encounter_id=?", id);
     out.put("release", release.isEmpty() ? null : release.get(0));
     return out;
@@ -31,7 +33,15 @@ public class ChartAssembler {
   public Map<String,Object> nursingChartFor(Map<String,Object> encounter) {
     Map<String,Object> out = baseChart(encounter);
     out.remove("notes"); out.remove("diagnoses"); out.remove("prescriptions"); out.remove("noteEntities");
+    // Nurses see the analysis status and its one-line summary only, not scores or segments.
+    attachAudioAnalyses(out, ((Number) encounter.get("id")).longValue(), false);
     return out;
+  }
+
+  @SuppressWarnings("unchecked")
+  private void attachAudioAnalyses(Map<String,Object> chart, long encounterId, boolean full) {
+    var audio = (java.util.List<Map<String,Object>>) chart.get("audio");
+    chart.put("audio", AudioAnalysisService.withAnalyses(audio, audioAnalysis.analysesFor(encounterId, full)));
   }
 
   private Map<String,Object> baseChart(Map<String,Object> encounter) {
@@ -43,7 +53,7 @@ public class ChartAssembler {
     out.put("diagnoses",db.queryForList("select id,description,code_system,code,status,date_format(released_at,'%Y-%m-%dT%TZ') as released_at,version,date_format(created_at,'%Y-%m-%dT%TZ') as created_at from diagnosis where encounter_id=? and status<>'RETRACTED' order by created_at desc",id));
     out.put("prescriptions",db.queryForList("select r.id,r.status,date_format(r.signed_at,'%Y-%m-%dT%TZ') as signed_at,date_format(r.released_at,'%Y-%m-%dT%TZ') as released_at,r.version,i.item_name,i.dose_text,i.route_text,i.frequency_text,i.duration_text,i.instructions from prescription r join prescription_item i on i.prescription_id=r.id where r.encounter_id=? and r.status<>'VOID' order by r.created_at desc",id));
     out.put("imaging",db.queryForList("select id,modality,view_position,date_format(acquired_at,'%Y-%m-%dT%TZ') as acquired_at,original_name,content_type,file_size_bytes,note,status,date_format(created_at,'%Y-%m-%dT%TZ') as created_at from imaging_study where encounter_id=? order by created_at desc",id));
-    out.put("audio",db.queryForList("select id,kind,body_location,date_format(recorded_at,'%Y-%m-%dT%TZ') as recorded_at,original_name,content_type,file_size_bytes,duration_seconds,note,status,date_format(created_at,'%Y-%m-%dT%TZ') as created_at from audio_recording where encounter_id=? order by created_at desc",id));
+    out.put("audio",db.queryForList("select id,kind,body_location,device,date_format(recorded_at,'%Y-%m-%dT%TZ') as recorded_at,original_name,content_type,file_size_bytes,duration_seconds,note,status,date_format(created_at,'%Y-%m-%dT%TZ') as created_at from audio_recording where encounter_id=? order by created_at desc",id));
     out.put("patientContext",db.queryForList("select c.id,c.category,c.label,c.detail,c.status,c.entered_by_role,c.version,date_format(c.recorded_at,'%Y-%m-%dT%TZ') as recorded_at from patient_context_entry c where c.patient_id=? and c.status<>'RETRACTED' order by c.recorded_at desc",patientId));
     out.put("events",db.queryForList("select ev.id,ev.event_type,ev.label,date_format(ev.happened_at,'%Y-%m-%dT%TZ') as happened_at,actor.display_name as actor_name from encounter_event ev left join app_user actor on actor.id=ev.actor_id where ev.encounter_id=? order by ev.happened_at desc limit 100",id));
     out.put("flags",db.queryForList("select f.id,f.flag_type,f.severity,f.message,f.rule_version,date_format(f.created_at,'%Y-%m-%dT%TZ') as created_at from observation_flag f where f.encounter_id=? order by f.created_at desc limit 20",id));

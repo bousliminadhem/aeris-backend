@@ -18,6 +18,7 @@ import org.springframework.web.multipart.MultipartFile;
 import static ai.aeris.api.common.ApiErrors.*;
 import ai.aeris.api.repository.CareRepository;
 import ai.aeris.api.repository.EvidenceStore;
+import ai.aeris.api.service.AudioAnalysisService;
 import ai.aeris.api.dto.EvidenceDtos.AttachResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -35,11 +36,13 @@ public class EvidenceController {
   private final EvidenceStore store;
   private final long imagingMaxBytes;
   private final long audioMaxBytes;
-  EvidenceController(CareRepository care, EvidenceStore store,
+  private final AudioAnalysisService analysis;
+  EvidenceController(CareRepository care, EvidenceStore store, AudioAnalysisService analysis,
       @Value("${aeris.media.imaging-max-bytes:26214400}") long imagingMax,
       @Value("${aeris.media.audio-max-bytes:15728640}") long audioMax) {
     this.care = care;
     this.store = store;
+    this.analysis = analysis;
     this.imagingMaxBytes = imagingMax;
     this.audioMaxBytes = audioMax;
   }
@@ -53,15 +56,39 @@ public class EvidenceController {
     return attachImaging(encounter, doctor, file, viewPosition, acquiredAt, note);
   }
 
-  @Operation(summary = "Attach lung sounds or voice intake", description = "multipart/form-data; WAV, MP3, M4A or WebM. Stored privately and audited.")
+  @Operation(summary = "Attach lung sounds or voice intake", description = "multipart/form-data; WAV, MP3, M4A or WebM. Stored privately and audited. "
+    + "Lung sounds (AUSCULTATION) are queued for analysis by the respiratory-audio model after the upload commits; voice recordings are never sent. "
+    + "Optional `device`: Litt3200, LittC2SE, Meditron or AKGC417L (omit for other/unknown).")
   @PostMapping(value="/doctor/me/encounters/{id}/audio", consumes=MediaType.MULTIPART_FORM_DATA_VALUE) @Transactional
   AttachResponse uploadAudio(@PathVariable long id, @RequestPart("file") MultipartFile file,
       @RequestParam(defaultValue="AUSCULTATION") String kind, @RequestParam(required=false) String recordedAt,
       @RequestParam(required=false) String bodyLocation, @RequestParam(required=false) Double durationSeconds,
-      @RequestParam(required=false) String note, Authentication auth) throws Exception {
+      @RequestParam(required=false) String note, @RequestParam(required=false) String device, Authentication auth) throws Exception {
     long doctor = care.actor(auth);
     Map<String,Object> encounter = care.writableEncounter(id, doctor);
-    return attachAudio(encounter, doctor, file, kind, recordedAt, bodyLocation, durationSeconds, note);
+    return attachAudio(encounter, doctor, file, kind, recordedAt, bodyLocation, durationSeconds, note, device);
+  }
+
+  @Operation(summary = "Re-run lung-sound analysis", description = "Queues a new analysis job for a lung-sound recording whose latest job FAILED. "
+    + "Earlier jobs and results are kept unchanged. 409 when the latest job is pending or finished, or for voice recordings.")
+  @PostMapping("/doctor/me/encounters/{id}/audio/{audioId}/analysis") @Transactional
+  Map<String,Object> rerunAnalysis(@PathVariable long id, @PathVariable long audioId, Authentication auth) {
+    long doctor = care.actor(auth);
+    care.assignedEncounter(id, doctor);
+    Map<String,Object> audio = care.one("select id,kind from audio_recording where id=? and encounter_id=?", audioId, id);
+    if (!"AUSCULTATION".equals(audio.get("kind"))) throw new Conflict("Voice recordings are not analysed by the lung-sound model.");
+    Map<String,Object> latest = analysis.latestJob(audioId);
+    if (latest != null && !"FAILED".equals(latest.get("status"))) throw new Conflict("This recording already has an analysis that is pending or finished.");
+    long job = analysis.rerun(audioId, doctor);
+    care.audit(doctor, "AUDIO_ANALYSIS_RERUN", "audio_recording", audioId);
+    return Map.of("jobId", job, "status", "QUEUED");
+  }
+
+  @Operation(summary = "Lung-sound model status", description = "Whether the respiratory-audio worker is ready, its model version and the number of pending jobs.")
+  @GetMapping("/doctor/me/audio-analysis/status")
+  Map<String,Object> analysisStatus(Authentication auth) {
+    care.actor(auth);
+    return analysis.workerStatus();
   }
 
   /** Shared by clinician and nurse upload paths. Callers must already enforce encounter scope. */
@@ -88,7 +115,7 @@ public class EvidenceController {
 
   /** Shared by clinician and nurse upload paths. Callers must already enforce encounter scope. */
   AttachResponse attachAudio(Map<String,Object> encounter, long actor, MultipartFile file,
-      String kind, String recordedAt, String bodyLocation, Double durationSeconds, String note) throws Exception {
+      String kind, String recordedAt, String bodyLocation, Double durationSeconds, String note, String device) throws Exception {
     if (file == null || file.isEmpty()) throw new BadRequest("Attached file is empty");
     if (file.getSize() > audioMaxBytes) throw new BadRequest("Audio file exceeds the size limit");
     String audioKind = kind == null ? "" : kind.trim().toUpperCase();
@@ -96,17 +123,22 @@ public class EvidenceController {
     String contentType = EvidenceStore.contentTypeKey(file);
     if (!EvidenceStore.AUDIO_TYPES.containsKey(contentType)) throw new BadRequest("Audio uploads must be WAV, MP3, M4A or WebM");
     if (durationSeconds != null && (durationSeconds <= 0 || durationSeconds > 1800)) throw new BadRequest("Duration outside plausible range");
+    String stethoscope = (device == null || device.isBlank()) ? null : device.trim();
+    if (stethoscope != null && !AudioAnalysisService.DEVICES.contains(stethoscope)) throw new BadRequest("Unsupported stethoscope");
+    if (audioKind.equals("VOICE")) stethoscope = null;
     Instant recorded = parse(recordedAt);
     long encounterId = care.number(encounter, "id");
     long organizationId = care.number(encounter, "organization_id");
     String fileRef = store.save("audio", encounterId, contentType, file);
     long rowId = care.insert(
-      "insert into audio_recording(encounter_id,organization_id,uploaded_by,kind,recorded_at,body_location,original_name,content_type,file_size_bytes,file_ref,duration_seconds,status) values(?,?,?,?,?,?,?,?,?,?,?,'ATTACHED')",
+      "insert into audio_recording(encounter_id,organization_id,uploaded_by,kind,recorded_at,body_location,device,original_name,content_type,file_size_bytes,file_ref,duration_seconds,status) values(?,?,?,?,?,?,?,?,?,?,?,?,'ATTACHED')",
       encounterId, organizationId, actor, audioKind, recorded == null ? null : java.sql.Timestamp.from(recorded),
-      (bodyLocation == null || bodyLocation.isBlank()) ? null : bodyLocation.trim(),
+      (bodyLocation == null || bodyLocation.isBlank()) ? null : bodyLocation.trim(), stethoscope,
       safeName(file), contentType, file.getSize(), fileRef, durationSeconds);
     care.event(encounterId, actor, "AUDIO_ATTACHED", (audioKind.equals("VOICE") ? "Voice intake" : "Lung sounds") + " attached", Json.write(Map.of("audioId", rowId)));
     care.audit(actor, "AUDIO_ATTACHED", "audio_recording", rowId);
+    // Lung sounds only; the job starts after this transaction commits, never inside the request.
+    if (audioKind.equals("AUSCULTATION")) analysis.enqueue(rowId, actor);
     return new AttachResponse(rowId, "ATTACHED", contentType, safeName(file), file.getSize());
   }
 

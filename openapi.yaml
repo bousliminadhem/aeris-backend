@@ -436,12 +436,38 @@ paths:
               schema:
                 type: object
                 additionalProperties: {}
+  /api/v1/nurse/me/encounters/{id}/heart-risk:
+    get:
+      tags:
+      - 09 · Nurse
+      summary: Latest cardiac risk estimate (read-only)
+      description: Nursing view of the latest heart-risk assessment for an assigned encounter (status, probability, reference
+        positions, model, caveats). No inputs, contributions or hashes; nurses cannot run an assessment.
+      operationId: nurseHeartRisk
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HeartRiskAssessment'
+        '403':
+          description: Not a nurse
+        '404':
+          description: No assessment yet, or patient not assigned to the caller
   /api/v1/nurse/me/encounters/{id}/audio:
     post:
       tags:
       - 09 · Nurse
       summary: Attach audio (nursing)
-      description: Delegates to the shared evidence pipeline.
+      description: Delegates to the shared evidence pipeline. Lung sounds are queued for analysis after commit, as on the doctor path.
       operationId: uploadAudio
       parameters:
       - name: id
@@ -477,6 +503,13 @@ paths:
         required: false
         schema:
           type: string
+      - name: device
+        in: query
+        required: false
+        description: Stethoscope for a lung-sound (AUSCULTATION) recording. Omit for other or unknown. Ignored for VOICE.
+        schema:
+          type: string
+          enum: [Litt3200, LittC2SE, Meditron, AKGC417L]
       requestBody:
         content:
           multipart/form-data:
@@ -1122,7 +1155,9 @@ paths:
       tags:
       - 06 · Doctor — patients & documents
       summary: Attach lung sounds or voice intake
-      description: multipart/form-data; WAV, MP3, M4A or WebM. Stored privately and audited.
+      description: multipart/form-data; WAV, MP3, M4A or WebM. Stored privately and audited. A lung-sound (AUSCULTATION) recording
+        is queued for analysis by the respiratory-audio worker after the upload commits (M4A/WebM are converted to WAV first); the
+        request never waits for inference. VOICE recordings are never sent to the model.
       operationId: uploadAudio_1
       parameters:
       - name: id
@@ -1158,6 +1193,13 @@ paths:
         required: false
         schema:
           type: string
+      - name: device
+        in: query
+        required: false
+        description: Stethoscope for a lung-sound (AUSCULTATION) recording. Omit for other or unknown. Ignored for VOICE.
+        schema:
+          type: string
+          enum: [Litt3200, LittC2SE, Meditron, AKGC417L]
       requestBody:
         content:
           multipart/form-data:
@@ -1176,6 +1218,169 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AttachResponse'
+  /api/v1/doctor/me/encounters/{id}/audio/{audioId}/analysis:
+    post:
+      tags:
+      - 06 · Doctor — patients & documents
+      summary: Re-run lung-sound analysis
+      description: Queues a new analysis job for a lung-sound recording whose latest job FAILED (or that was never analysed).
+        Earlier jobs and results stay unchanged. 404 when the encounter is not assigned to the caller or the recording is
+        not part of it; 409 for voice recordings or when the latest job is pending or finished.
+      operationId: rerunAnalysis
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: audioId
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  jobId:
+                    type: integer
+                    format: int64
+                  status:
+                    type: string
+                    enum: [QUEUED]
+        '404':
+          description: Not assigned, or recording not in this encounter
+        '409':
+          description: Voice recording, or the latest analysis is pending or finished
+  /api/v1/doctor/me/audio-analysis/status:
+    get:
+      tags:
+      - 06 · Doctor — patients & documents
+      summary: Lung-sound model status
+      description: Whether the respiratory-audio worker is ready (Spring checks its /ready, cached 15 s), its model version and
+        the number of pending jobs. Never exposes the worker URL or token.
+      operationId: analysisStatus
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AudioModelStatus'
+  /api/v1/doctor/me/encounters/{id}/heart-risk:
+    post:
+      tags:
+      - 06 · Doctor — patients & documents
+      summary: Estimate cardiac risk
+      description: Sends the clinical values to the heart-risk worker (synchronous, timeout 5 s) and stores a new, immutable
+        assessment (ai_job feature_key=heart_risk, subject_type=encounter; ai_result.source_refs = the exact JSON sent,
+        result_json = the worker's full answer) plus an audit event (HEART_RISK_ASSESSED or HEART_RISK_FAILED). Field names
+        are the worker's; send null for anything not measured, never a default. Ranges are checked by the worker, which
+        abstains and names the value. Only clinical values leave the API. Advisory estimate for clinician review, never shown
+        to patients. 400 for unknown fields, wrong types or values outside the allowed choices; 404 when the encounter is not
+        assigned to the caller; 409 when it is closed.
+      operationId: assessHeartRisk
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HeartRiskInput'
+      responses:
+        '200':
+          description: The stored assessment (COMPLETED, ABSTAINED or FAILED)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HeartRiskAssessment'
+        '400':
+          description: Unknown field, wrong type or value not allowed
+        '403':
+          description: Not a doctor (patients and nurses cannot run an assessment)
+        '404':
+          description: Encounter not assigned to the caller
+        '409':
+          description: Encounter is closed
+    get:
+      tags:
+      - 06 · Doctor — patients & documents
+      summary: Latest cardiac risk estimate
+      description: The most recent assessment for an assigned encounter, with the inputs sent.
+      operationId: latestHeartRisk
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HeartRiskAssessment'
+        '403':
+          description: Not a doctor
+        '404':
+          description: No assessment yet, or encounter not assigned to the caller
+  /api/v1/doctor/me/encounters/{id}/heart-risk/history:
+    get:
+      tags:
+      - 06 · Doctor — patients & documents
+      summary: Cardiac risk history
+      description: Every assessment for an assigned encounter, newest first (at most 50). Read-only; results are never overwritten.
+      operationId: heartRiskHistory
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/HeartRiskAssessment'
+        '403':
+          description: Not a doctor
+        '404':
+          description: Encounter not assigned to the caller
+  /api/v1/doctor/me/heart-risk/model:
+    get:
+      tags:
+      - 06 · Doctor — patients & documents
+      summary: Heart-risk model status
+      description: Whether the heart-risk worker is ready (Spring checks its /ready, cached 15 s), its model version and
+        profiles, the number of assessments, and the published figures read from the model package manifest (null when the
+        manifest is not readable). Never exposes the worker URL or token.
+      operationId: heartRiskModel
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HeartRiskModelStatus'
   /api/v1/doctor/me/diagnoses:
     post:
       tags:
@@ -2014,7 +2219,9 @@ paths:
       - 02 · Doctor — encounters
       summary: Open the clinical chart
       description: Aggregated chart (vitals, notes, diagnoses, prescriptions, imaging, audio, context, events, flags). Assigned
-        only.
+        only. Each audio row carries `device` and `analysis` (latest lung-sound analysis, see the AudioAnalysis schema, full view;
+        null when the recording was never analysed). The nursing chart carries the same `analysis` reduced to jobId, status,
+        modelVersion, completedAt, errorCode and summaryText. Patients never receive it.
       operationId: chart
       parameters:
       - name: id
@@ -3307,6 +3514,163 @@ components:
       required:
       - chiefComplaint
       - patientId
+    AudioAnalysis:
+      type: object
+      description: Latest lung-sound analysis of one recording (doctor view). Wording rules for display are in
+        docs/engineering/AUDIO_WORKER_INTEGRATION.md §6; summaryText already follows them.
+      properties:
+        jobId:
+          type: integer
+          format: int64
+        status:
+          type: string
+          enum: [QUEUED, PROCESSING, COMPLETED, ABSTAINED, FAILED]
+        modelVersion:
+          type: string
+          nullable: true
+        requestedAt:
+          type: string
+          format: date-time
+        completedAt:
+          type: string
+          format: date-time
+          nullable: true
+        errorCode:
+          type: string
+          nullable: true
+          description: WORKER_UNAVAILABLE, UNSUPPORTED_AUDIO, CONVERSION_FAILED, RECORDING_TOO_LONG, FILE_TOO_LARGE, EMPTY_FILE,
+            WORKER_AUTH, FILE_MISSING, BAD_RESPONSE or INTERNAL_ERROR
+        errorMessage:
+          type: string
+          nullable: true
+        summaryText:
+          type: string
+          description: One plain line, e.g. "Wheezes detected · Crackles cannot rule out on this stethoscope". Never a diagnosis.
+        device:
+          type: string
+          nullable: true
+        deviceValidated:
+          type: boolean
+          nullable: true
+        abstainReasons:
+          type: array
+          items:
+            type: string
+            enum: [SAMPLE_RATE_TOO_LOW, TOO_SHORT, SIGNAL_TOO_QUIET, CLIPPING, MOSTLY_SILENT]
+        summary:
+          type: object
+          description: The worker's recording_summary, unchanged (wheezes_present / crackles_present are true, false or null).
+          additionalProperties: {}
+        segments:
+          type: array
+          description: The worker's 2.5 s windows (start_s, end_s, p_normal, p_crackles, p_wheezes, p_both, predicted).
+          items:
+            type: object
+            additionalProperties: {}
+        quality:
+          type: object
+          additionalProperties: {}
+        intendedUse:
+          type: string
+        latencyMs:
+          type: number
+        inputSha256:
+          type: string
+    AudioModelStatus:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+        state:
+          type: string
+          enum: [READY, LOADING, UNAVAILABLE, MISCONFIGURED]
+        modelVersion:
+          type: string
+          nullable: true
+        checkedAt:
+          type: string
+          format: date-time
+        queued:
+          type: integer
+          format: int64
+    HeartRiskInput:
+      type: object
+      additionalProperties: false
+      description: Worker field names (HEART_RISK_WORKER_INTEGRATION.md §3.2). Every field is optional and nullable; age,
+        sex and chest_pain_type are needed for an estimate. Ranges are enforced by the worker (it abstains).
+      properties:
+        age: {type: number, nullable: true, description: 'Years, 18-100'}
+        sex: {type: string, nullable: true, enum: [male, female]}
+        chest_pain_type: {type: string, nullable: true, enum: [typical_angina, atypical_angina, non_anginal, asymptomatic]}
+        resting_bp_mmhg: {type: number, nullable: true, description: 'Resting systolic BP, mmHg, 70-250'}
+        cholesterol_mg_dl: {type: number, nullable: true, description: 'Total serum cholesterol in mg/dL (mmol/L x 38.67), 80-700'}
+        fasting_blood_sugar_over_120: {type: boolean, nullable: true}
+        resting_ecg: {type: string, nullable: true, enum: [normal, st_t_abnormality, lv_hypertrophy]}
+        max_heart_rate_bpm: {type: number, nullable: true, description: 'Exercise test, 60-220'}
+        st_depression_mm: {type: number, nullable: true, description: 'Exercise test, -3 to 7'}
+        st_slope: {type: string, nullable: true, enum: [upsloping, flat, downsloping]}
+        exercise_angina: {type: boolean, nullable: true}
+    HeartRiskAssessment:
+      type: object
+      description: One stored assessment. The nurse view omits inputs, contributions, hashes and the requester.
+      properties:
+        jobId: {type: integer, format: int64}
+        status: {type: string, enum: [PROCESSING, COMPLETED, ABSTAINED, FAILED]}
+        modelVersion: {type: string, nullable: true}
+        requestedAt: {type: string, format: date-time}
+        completedAt: {type: string, format: date-time, nullable: true}
+        requestedBy: {type: string, nullable: true}
+        errorCode: {type: string, nullable: true, description: 'FAILED only: WORKER_UNAVAILABLE, WORKER_AUTH, MAPPING_ERROR, WORKER_DISABLED, WORKER_ERROR, BAD_RESPONSE, INTERRUPTED, INTERNAL_ERROR'}
+        errorMessage: {type: string, nullable: true}
+        retryable: {type: boolean, nullable: true}
+        probability: {type: number, nullable: true, description: 'Estimated probability of coronary artery disease on angiography; null unless COMPLETED'}
+        profile: {type: string, nullable: true, enum: [clinic, intake]}
+        profileReason: {type: string, nullable: true}
+        thresholds:
+          type: object
+          nullable: true
+          description: Reference thresholds, pending clinical sign-off
+          properties:
+            screening: {type: number}
+            confirmatory: {type: number}
+            status: {type: string}
+        aboveScreening: {type: boolean, nullable: true}
+        aboveConfirmatory: {type: boolean, nullable: true}
+        abstainReasons: {type: array, items: {type: string}}
+        imputedInputs: {type: array, items: {type: string}}
+        ignoredInputs: {type: array, items: {type: string}}
+        contributions:
+          type: array
+          items:
+            type: object
+            properties:
+              input: {type: string}
+              value: {nullable: true}
+              imputed: {type: boolean}
+              log_odds: {type: number}
+              direction: {type: string, enum: [raises, lowers]}
+        baselineLogOdds: {type: number, nullable: true}
+        caveats: {type: array, items: {type: string}}
+        intendedUse: {type: string, nullable: true}
+        sex: {type: string, nullable: true}
+        inputs: {$ref: '#/components/schemas/HeartRiskInput'}
+        inputSha256: {type: string, nullable: true}
+        latencyMs: {type: number, nullable: true}
+        createdAt: {type: string, nullable: true}
+    HeartRiskModelStatus:
+      type: object
+      properties:
+        enabled: {type: boolean}
+        state: {type: string, enum: [READY, LOADING, UNAVAILABLE, MISCONFIGURED]}
+        modelVersion: {type: string, nullable: true}
+        profiles: {type: array, nullable: true, items: {type: string}}
+        checkedAt: {type: string, format: date-time}
+        assessments: {type: integer, format: int64}
+        manifest:
+          type: object
+          nullable: true
+          additionalProperties: {}
+          description: Published figures from the model package manifest (validation, thresholds, fairness flags); no coefficients.
     AttachResponse:
       type: object
       properties:

@@ -19,6 +19,7 @@ import ai.aeris.api.domain.VitalRules;
 import ai.aeris.api.domain.VitalsFlags;
 import ai.aeris.api.repository.CareRepository;
 import ai.aeris.api.service.ChartAssembler;
+import ai.aeris.api.service.HeartRiskService;
 import ai.aeris.api.dto.NurseDtos.IntakeInput;
 import ai.aeris.api.dto.NurseDtos.VitalInput;
 import ai.aeris.api.dto.EvidenceDtos.AttachResponse;
@@ -38,7 +39,8 @@ public class NurseController {
   private final EvidenceController evidence;
   private final ChartAssembler chart;
   private final VitalsFlags flags;
-  NurseController(CareRepository care, EvidenceController evidence, ChartAssembler chart, VitalsFlags flags) { this.care = care; this.evidence = evidence; this.chart = chart; this.flags = flags; }
+  private final HeartRiskService heartRisk;
+  NurseController(CareRepository care, EvidenceController evidence, ChartAssembler chart, VitalsFlags flags, HeartRiskService heartRisk) { this.care = care; this.evidence = evidence; this.chart = chart; this.flags = flags; this.heartRisk = heartRisk; }
   private Map<String,Object> nurseEncounter(long id,long nurse) {
     return care.one("select e.id,e.organization_id,e.patient_id,e.doctor_id,e.visit_type,e.status,e.chief_complaint,e.plan_text,e.follow_up_at,e.occurred_at,e.version,u.display_name as patient_name,p.birth_date "
       + "from encounter e join app_user u on u.id=e.patient_id join patient_profile p on p.user_id=e.patient_id "
@@ -69,6 +71,17 @@ public class NurseController {
     Map<String,Object> encounter = nurseEncounter(id,nurse);
     care.audit(nurse,"NURSE_CHART_READ","encounter",id);
     return chart.nursingChartFor(encounter);
+  }
+
+  @Operation(summary = "Latest cardiac risk estimate (read-only)", description = "Nursing view of the latest heart-risk assessment for an assigned encounter: "
+    + "status, probability, reference positions, model and caveats. No inputs, factors or hashes, and nurses cannot run an assessment. 404 when none exists.")
+  @GetMapping("/nurse/me/encounters/{id}/heart-risk")
+  Map<String,Object> heartRisk(@PathVariable long id, Authentication auth) {
+    long nurse = care.actor(auth);
+    nurseEncounter(id, nurse);
+    Map<String,Object> latest = heartRisk.latest(id, false);
+    if (latest == null) throw new NotFound();
+    return latest;
   }
 
   @Operation(summary = "Register an encounter", description = "Intake fields only; nurses cannot diagnose or prescribe.")
@@ -116,15 +129,15 @@ public class NurseController {
     return Map.of("id",rowId,"type",vital.type(),"unit",vital.unit());
   }
 
-  @Operation(summary = "Attach audio (nursing)", description = "Delegates to the shared evidence pipeline.")
+  @Operation(summary = "Attach audio (nursing)", description = "Delegates to the shared evidence pipeline, including lung-sound analysis and the optional `device` stethoscope.")
   @PostMapping(value="/nurse/me/encounters/{id}/audio", consumes="multipart/form-data") @Transactional
   AttachResponse uploadAudio(@PathVariable long id,@RequestPart("file") MultipartFile file,
       @RequestParam(defaultValue="AUSCULTATION") String kind,@RequestParam(required=false) String recordedAt,
       @RequestParam(required=false) String bodyLocation,@RequestParam(required=false) Double durationSeconds,
-      @RequestParam(required=false) String note,Authentication auth) throws Exception {
+      @RequestParam(required=false) String note,@RequestParam(required=false) String device,Authentication auth) throws Exception {
     long nurse = care.actor(auth);
     Map<String,Object> encounter = nurseEncounter(id,nurse);
-    return evidence.attachAudio(encounter,nurse,file,kind,recordedAt,bodyLocation,durationSeconds,note);
+    return evidence.attachAudio(encounter,nurse,file,kind,recordedAt,bodyLocation,durationSeconds,note,device);
   }
 
   @Operation(summary = "Read evidence (nursing)", description = "Scope-checked stream for assigned encounters.")
