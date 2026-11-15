@@ -14,13 +14,17 @@ import org.springframework.stereotype.Component;
 public class ChartAssembler {
   private final JdbcTemplate db;
   private final AudioAnalysisService audioAnalysis;
-  public ChartAssembler(JdbcTemplate db, AudioAnalysisService audioAnalysis) { this.db = db; this.audioAnalysis = audioAnalysis; }
+  private final ImagingAnalysisService imagingAnalysis;
+  public ChartAssembler(JdbcTemplate db, AudioAnalysisService audioAnalysis, ImagingAnalysisService imagingAnalysis) {
+    this.db = db; this.audioAnalysis = audioAnalysis; this.imagingAnalysis = imagingAnalysis;
+  }
 
   /** Full clinician chart: evidence, decisions, context, timeline and the released summary. */
   public Map<String,Object> chartFor(Map<String,Object> encounter) {
     Map<String,Object> out = baseChart(encounter);
     long id = ((Number) encounter.get("id")).longValue();
     attachAudioAnalyses(out, id, true);
+    attachImagingAnalyses(out, id, true);
     var release = db.queryForList("select r.id,r.summary_text,r.findings_text,r.next_steps_text,r.warning_signs_text,date_format(r.released_at,'%Y-%m-%dT%TZ') as released_at,u.display_name as released_by from patient_release r join app_user u on u.id=r.released_by where r.encounter_id=?", id);
     out.put("release", release.isEmpty() ? null : release.get(0));
     return out;
@@ -35,6 +39,7 @@ public class ChartAssembler {
     out.remove("notes"); out.remove("diagnoses"); out.remove("prescriptions"); out.remove("noteEntities");
     // Nurses see the analysis status and its one-line summary only, not scores or segments.
     attachAudioAnalyses(out, ((Number) encounter.get("id")).longValue(), false);
+    attachImagingAnalyses(out, ((Number) encounter.get("id")).longValue(), false);
     return out;
   }
 
@@ -42,6 +47,12 @@ public class ChartAssembler {
   private void attachAudioAnalyses(Map<String,Object> chart, long encounterId, boolean full) {
     var audio = (java.util.List<Map<String,Object>>) chart.get("audio");
     chart.put("audio", AudioAnalysisService.withAnalyses(audio, audioAnalysis.analysesFor(encounterId, full)));
+  }
+
+  @SuppressWarnings("unchecked")
+  private void attachImagingAnalyses(Map<String,Object> chart, long encounterId, boolean full) {
+    var imaging = (java.util.List<Map<String,Object>>) chart.get("imaging");
+    chart.put("imaging", ImagingAnalysisService.withAnalyses(imaging, imagingAnalysis.analysesFor(encounterId, full)));
   }
 
   private Map<String,Object> baseChart(Map<String,Object> encounter) {
