@@ -1,6 +1,6 @@
 # Aeris API — synthetic research demo
 
-> **Repository:** https://github.com/ChedyKorbi/Aeris_ProjetFed_Backend  ·  Frontend: https://github.com/ChedyKorbi/Aeris_ProjetFed_Frontend  ·  AI (audio): https://github.com/ChedyKorbi/Aeris_ProjetFed_AI_Audio
+> **Repository:** https://github.com/ChedyKorbi/Aeris_ProjetFed_Backend  ·  Frontend: https://github.com/ChedyKorbi/Aeris_ProjetFed_Frontend  ·  AI (audio): https://github.com/ChedyKorbi/Aeris_ProjetFed_AI_Audio  ·  AI (vision, chest X-ray): https://github.com/jemliamine10/Aeris_ProjetFed_AI_Vision
 
 Spring Boot 4.1.1 / Java 17 / MySQL 8.4 (WAMP) / Flyway / JDBC. No Docker.
 Synthetic data only — this is a research prototype, not a clinical device.

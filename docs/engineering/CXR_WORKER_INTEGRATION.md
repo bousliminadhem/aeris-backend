@@ -1,13 +1,13 @@
 # Chest X-ray (CXR) worker integration
 
-The chest X-ray model is the M1 Vision module. It is a FastAPI worker in the `computer_vision` repo, and Spring is its only caller. The browser never reaches the worker.
+The chest X-ray model is the M1 Vision module. It is a FastAPI worker in the vision repo (https://github.com/jemliamine10/Aeris_ProjetFed_AI_Vision, cloned as `computer_vision`), and Spring is its only caller. Full setup on a new PC: `RUN_ON_ANOTHER_PC.md` in that repo. The browser never reaches the worker.
 
 ## 1. Run the worker
 ```bash
 cd computer_vision
 AERIS_CXR_WORKER_TOKEN=<secret> .venv/Scripts/python.exe -m cxr.serve --worker   # http://127.0.0.1:8014
 ```
-- **Model weights:** the worker needs the three frozen checkpoints in `models/k4/`. Their SHA-256 values are in `configs/final.yaml`, and the worker refuses any other file.
+- **Model weights:** the three frozen checkpoints are versioned in the vision repo under `models/k4/`, so a clone is enough. Their SHA-256 values are in `configs/final.yaml`, and the worker refuses any other file.
 - **Readiness:** the models load in the background. `/ready` answers 503 `NOT_READY` until they are loaded.
 
 ## 2. Spring configuration (`application.properties`)
