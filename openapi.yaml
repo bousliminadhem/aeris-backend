@@ -1258,6 +1258,94 @@ paths:
           description: Not assigned, or recording not in this encounter
         '409':
           description: Voice recording, or the latest analysis is pending or finished
+  /api/v1/doctor/me/encounters/{id}/imaging/{imagingId}/analysis:
+    post:
+      tags:
+      - 06 · Doctor — patients & documents
+      summary: Run or re-run chest X-ray analysis
+      description: Queues a new chest X-ray analysis job for a frontal PNG/JPEG study that has no job yet or whose latest job
+        FAILED. Earlier jobs and results stay unchanged. Frontal PNG/JPEG uploads are queued automatically after the upload
+        commits. 404 when the encounter is not assigned to the caller or the study is not part of it; 409 for DICOM or LATERAL
+        studies, or when the latest job is pending or finished.
+      operationId: rerunImagingAnalysis
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: imagingId
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  jobId:
+                    type: integer
+                    format: int64
+                  status:
+                    type: string
+                    enum: [QUEUED]
+        '404':
+          description: Not assigned, or study not in this encounter
+        '409':
+          description: DICOM or LATERAL study, or the latest analysis is pending or finished
+  /api/v1/doctor/me/imaging-analysis/status:
+    get:
+      tags:
+      - 06 · Doctor — patients & documents
+      summary: Chest X-ray model status
+      description: Whether the CXR worker is ready (Spring checks its /ready, cached 15 s), its model version and the number of
+        pending jobs. Same shape as the lung-sound status. Never exposes the worker URL or token.
+      operationId: imagingAnalysisStatus
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AudioModelStatus'
+  /api/v1/doctor/me/media/imaging/{imagingId}/heatmaps/{finding}:
+    get:
+      tags:
+      - 06 · Doctor — patients & documents
+      summary: Model focus overlay (Grad-CAM)
+      description: RGBA PNG overlay, same geometry as the study, for a flagged finding of the latest finished analysis. Copied
+        from the worker at completion; scope-checked and audited (MEDIA_FILE_READ, imaging_heatmap). It explains the model
+        score; it is not a localisation of disease. The chart's imaging[].analysis.overlays[].path gives the exact path.
+      operationId: imagingOverlay
+      parameters:
+      - name: imagingId
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: finding
+        in: path
+        required: true
+        schema:
+          type: string
+          enum: [Pneumonia, Pneumothorax, Atelectasis, Consolidation, Edema]
+      responses:
+        '200':
+          description: PNG overlay
+          content:
+            image/png:
+              schema:
+                type: string
+                format: binary
+        '404':
+          description: Not assigned, finding not flagged, or no stored overlay
   /api/v1/doctor/me/audio-analysis/status:
     get:
       tags:
