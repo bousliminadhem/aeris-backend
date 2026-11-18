@@ -244,6 +244,14 @@ public class DeteriorationController {
     return latest;
   }
 
+  @Operation(summary = "Deterioration model status", description = "Whether the deterioration worker is ready, its model version, alarm threshold "
+    + "and the locked set B evaluation figures. Never exposes the worker URL or token.")
+  @GetMapping("/doctor/me/deterioration/model")
+  Map<String,Object> model(Authentication auth) {
+    care.actor(auth);
+    return risk.modelStatus();
+  }
+
   @Operation(summary = "Deterioration risk over time", description = "Every estimate of the encounter, oldest first, for the risk chart (at most 200).")
   @GetMapping("/doctor/me/encounters/{id}/deterioration-risk/history")
   List<Map<String,Object>> history(@PathVariable long id, Authentication auth) {

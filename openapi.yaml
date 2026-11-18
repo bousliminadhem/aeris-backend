@@ -3441,6 +3441,19 @@ paths:
       responses:
         '200':
           description: '{vitals: [...], labs: [...], requiredWindowHours: 12, labWindowHours: 48}'
+  /api/v1/doctor/me/deterioration/model:
+    get:
+      tags:
+      - 06 · Doctor — patients & documents
+      summary: Deterioration model status
+      description: Whether the deterioration worker is ready, its model version, alarm threshold and the locked set B
+        evaluation figures (served model and NEWS2-lite reference), read by the worker from its pre-registered report.
+        Cached 15 s. Never exposes the worker URL or token.
+      operationId: deteriorationModel
+      responses:
+        '200':
+          description: '{enabled, state: READY|LOADING|UNAVAILABLE|MISCONFIGURED, modelVersion, threshold, evaluation,
+            checkedAt, estimates}'
   /api/v1/nurse/me/deterioration/inputs:
     get:
       tags:

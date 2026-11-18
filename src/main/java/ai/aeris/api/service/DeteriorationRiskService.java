@@ -386,4 +386,41 @@ public class DeteriorationRiskService {
     if (json == null) return null;
     try { return MAPPER.readValue(String.valueOf(json), Map.class); } catch (Exception e) { return null; }
   }
+
+  private volatile Map<String,Object> cachedStatus;
+  private volatile Instant cachedAt = Instant.EPOCH;
+
+  /** Worker readiness, model version, alarm threshold and the locked set B figures the worker
+   *  reads from its pre-registered report. Never exposes the worker URL or token. */
+  @SuppressWarnings("unchecked")
+  public Map<String,Object> modelStatus() {
+    if (cachedStatus != null && cachedAt.isAfter(Instant.now().minusSeconds(15))) return cachedStatus;
+    Map<String,Object> out = new LinkedHashMap<>();
+    out.put("enabled", enabled);
+    String state = "UNAVAILABLE";
+    Map<String,Object> ready = Map.of();
+    if (enabled) {
+      try {
+        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(url + "/ready")).timeout(Duration.ofSeconds(3)).GET();
+        if (!token.isEmpty()) request.header("Authorization", "Bearer " + token);
+        HttpResponse<String> response = http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+        if (response.statusCode() == 200) {
+          state = "READY";
+          ready = MAPPER.readValue(response.body(), Map.class);
+        } else if (response.statusCode() == 503) state = "LOADING";
+        else if (response.statusCode() == 401 || response.statusCode() == 403) state = "MISCONFIGURED";
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      } catch (Exception ignored) { }
+    }
+    out.put("state", state);
+    out.put("modelVersion", ready.get("model_version"));
+    out.put("threshold", ready.get("threshold"));
+    out.put("evaluation", ready.get("evaluation"));
+    out.put("checkedAt", Instant.now().toString());
+    out.put("estimates", db.queryForObject("select count(*) from ai_job where feature_key=?", Long.class, FEATURE));
+    cachedStatus = out;
+    cachedAt = Instant.now();
+    return out;
+  }
 }

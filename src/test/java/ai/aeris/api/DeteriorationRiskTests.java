@@ -69,6 +69,8 @@ class DeteriorationRiskTests {
         + "\"missing_inputs\":[\"BUN\"],\"quality_flags\":[],\"news2_lite\":12,\"hours_of_data\":3,\"input_hash\":\"abc\","
         + "\"disclaimer\":\"Decision support only. Not a diagnosis.\"}");
     });
+    stub.createContext("/ready", ex -> reply(ex, 200, "{\"status\":\"READY\",\"model_version\":\"deterioration-lgbm-full-final_v1\","
+      + "\"threshold\":0.0499,\"evaluation\":{\"model\":{\"auroc\":0.7704},\"news2_lite\":{\"auroc\":0.6936}},\"catalog\":[]}"));
     stub.start();
   }
   static void reply(com.sun.net.httpserver.HttpExchange ex, int status, String json) throws IOException {
@@ -174,6 +176,17 @@ class DeteriorationRiskTests {
     assertEquals(2, count("select count(*) from lab_result where encounter_id=?", enc));
     assertEquals(2, count("select count(*) from audit_event a join lab_result l on a.subject_id=l.id where a.subject_type='lab_result' and l.encounter_id=?", enc));
     assertEquals(1, count("select count(*) from audit_event where subject_type='ai_job' and action='DETERIORATION_RISK_ASSESSED' and subject_id=?", risk.get("jobId")));
+  }
+
+  @Test void modelStatusReportsReadinessAndLockedFiguresToDoctorsOnly() {
+    ResponseEntity<Map> r = rest.exchange("/api/v1/doctor/me/deterioration/model", HttpMethod.GET, new HttpEntity<>(bearer(doctor())), Map.class);
+    assertEquals(HttpStatus.OK, r.getStatusCode());
+    assertEquals("READY", r.getBody().get("state"));
+    assertEquals("deterioration-lgbm-full-final_v1", r.getBody().get("modelVersion"));
+    assertTrue(String.valueOf(r.getBody().get("evaluation")).contains("0.7704"));
+    assertFalse(String.valueOf(r.getBody()).contains("127.0.0.1"), "the worker URL never leaks");
+    assertEquals(HttpStatus.FORBIDDEN, rest.exchange("/api/v1/doctor/me/deterioration/model", HttpMethod.GET,
+      new HttpEntity<>(bearer(nurse())), Map.class).getStatusCode());
   }
 
   @Test void oneImpossibleValueBlocksTheWholeSave() {
