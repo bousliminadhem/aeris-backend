@@ -145,7 +145,7 @@ class DeteriorationRiskTests {
   @Test void measurementsAreSavedAndTheEstimateIsBuiltFromThem() throws Exception {
     String doctor = doctor();
     long enc = encounter(doctor);
-    assertEquals(HttpStatus.OK, rest.exchange("/api/v1/doctor/me/patients/" + patient + "/sex", HttpMethod.PUT,
+    assertEquals(HttpStatus.OK, rest.exchange("/api/v1/doctor/me/patients/" + patient + "/sex", HttpMethod.PATCH,
       new HttpEntity<>(Map.of("sex", "FEMALE"), bearer(doctor)), Map.class).getStatusCode());
 
     ResponseEntity<Map> r = post("/api/v1/doctor/me/encounters/" + enc + "/measurements", doctor, batch(true, 2.8));
@@ -249,7 +249,7 @@ class DeteriorationRiskTests {
     assertEquals(HttpStatus.FORBIDDEN, post("/api/v1/doctor/me/encounters/" + enc + "/deterioration-risk", nurse(), null).getStatusCode());
     assertEquals(HttpStatus.NOT_FOUND, rest.exchange("/api/v1/doctor/me/encounters/999999999/deterioration-risk", HttpMethod.GET,
       new HttpEntity<>(bearer(doctor)), Map.class).getStatusCode());
-    assertEquals(HttpStatus.BAD_REQUEST, rest.exchange("/api/v1/doctor/me/patients/" + patient + "/sex", HttpMethod.PUT,
+    assertEquals(HttpStatus.BAD_REQUEST, rest.exchange("/api/v1/doctor/me/patients/" + patient + "/sex", HttpMethod.PATCH,
       new HttpEntity<>(Map.of("sex", "OTHER"), bearer(doctor)), Map.class).getStatusCode());
     ResponseEntity<Map> inputs = rest.exchange("/api/v1/nurse/me/deterioration/inputs", HttpMethod.GET, new HttpEntity<>(bearer(nurse())), Map.class);
     assertEquals(7, ((List<?>) inputs.getBody().get("vitals")).size());

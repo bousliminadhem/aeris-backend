@@ -3527,7 +3527,7 @@ paths:
         '200':
           description: List of lab results
   /api/v1/doctor/me/patients/{patientId}/sex:
-    put:
+    patch:
       tags:
       - 06 · Doctor — patients & documents
       summary: Record the patient's sex
@@ -3544,7 +3544,7 @@ paths:
         '404':
           description: Patient not assigned to the caller
   /api/v1/nurse/me/patients/{patientId}/sex:
-    put:
+    patch:
       tags:
       - 09 · Nurse
       summary: Record the patient's sex (nursing)

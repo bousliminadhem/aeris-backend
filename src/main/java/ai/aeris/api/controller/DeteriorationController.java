@@ -198,7 +198,7 @@ public class DeteriorationController {
 
   // ---------------------------------------------------------------- patient sex
   @Operation(summary = "Record the patient's sex (doctor)", description = "FEMALE, MALE or null (not recorded). Assigned patients only.")
-  @PutMapping("/doctor/me/patients/{patientId}/sex")
+  @PatchMapping("/doctor/me/patients/{patientId}/sex")
   Map<String,Object> doctorSex(@PathVariable long patientId, @RequestBody SexInput input, Authentication auth) {
     long doctor = care.actor(auth);
     doctorPatient(patientId, doctor);
@@ -206,7 +206,7 @@ public class DeteriorationController {
   }
 
   @Operation(summary = "Record the patient's sex (nursing)", description = "Same as the doctor path, for nurse-assigned patients.")
-  @PutMapping("/nurse/me/patients/{patientId}/sex")
+  @PatchMapping("/nurse/me/patients/{patientId}/sex")
   Map<String,Object> nurseSex(@PathVariable long patientId, @RequestBody SexInput input, Authentication auth) {
     long nurse = care.actor(auth);
     nursePatient(patientId, nurse);
