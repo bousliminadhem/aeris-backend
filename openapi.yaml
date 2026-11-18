@@ -3430,8 +3430,253 @@ paths:
       responses:
         '200':
           description: OK
+  /api/v1/doctor/me/deterioration/inputs:
+    get:
+      tags:
+      - 06 · Doctor — patients & documents
+      summary: Deterioration model inputs
+      description: The 7 vitals and 13 lab results the deterioration model uses (type, label, unit, plausible range, form
+        group, required). The same limits are enforced when saving. Also served at /api/v1/nurse/me/deterioration/inputs.
+      operationId: deteriorationInputs
+      responses:
+        '200':
+          description: '{vitals: [...], labs: [...], requiredWindowHours: 12, labWindowHours: 48}'
+  /api/v1/nurse/me/deterioration/inputs:
+    get:
+      tags:
+      - 09 · Nurse
+      summary: Deterioration model inputs (nursing)
+      operationId: nurseDeteriorationInputs
+      responses:
+        '200':
+          description: Same body as the doctor route
+  /api/v1/doctor/me/encounters/{id}/measurements:
+    post:
+      tags:
+      - 06 · Doctor — patients & documents
+      summary: Record measurements (vitals + labs)
+      description: Vitals share vitalsAt, labs share labsAt (the sample time, ISO-8601, within the last 7 days). Every value
+        is validated (VitalRules / LabRules) before anything is saved; a 400 lists each value to correct. Vitals fire the
+        usual observation flags; labs go to lab_result. One MEASUREMENTS_RECORDED timeline event, one audit event per row.
+        With updateRisk=true a deterioration estimate runs afterwards and is returned as `risk` (doctor view).
+      operationId: recordMeasurements
+      parameters:
+      - {name: id, in: path, required: true, schema: {type: integer, format: int64}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MeasurementBatch'
+      responses:
+        '200':
+          description: '{vitalIds: [...], labIds: [...], risk?: DeteriorationEstimate}'
+        '400':
+          description: A value outside its plausible range, an unknown type, a duplicate type or a missing/invalid time
+        '404':
+          description: Encounter not assigned to the caller
+        '409':
+          description: Encounter is closed
+  /api/v1/nurse/me/encounters/{id}/measurements:
+    post:
+      tags:
+      - 09 · Nurse
+      summary: Record measurements (nursing)
+      description: Same rules as the doctor route. With updateRisk=true `risk` is the nurse view (band, completeness and
+        missing inputs; no probability, no factors).
+      operationId: nurseRecordMeasurements
+      parameters:
+      - {name: id, in: path, required: true, schema: {type: integer, format: int64}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MeasurementBatch'
+      responses:
+        '200':
+          description: '{vitalIds, labIds, risk?}'
+        '400':
+          description: Invalid value or time
+        '404':
+          description: Encounter not assigned to the nurse
+  /api/v1/doctor/me/encounters/{id}/labs:
+    get:
+      tags:
+      - 06 · Doctor — patients & documents
+      summary: Lab results
+      description: Active lab results of an assigned encounter, newest first (id, type, value, unit, measuredAt, source,
+        enteredBy). Nurses use /api/v1/nurse/me/encounters/{id}/labs.
+      operationId: encounterLabs
+      parameters:
+      - {name: id, in: path, required: true, schema: {type: integer, format: int64}}
+      responses:
+        '200':
+          description: List of lab results
+        '404':
+          description: Encounter not assigned to the caller
+  /api/v1/nurse/me/encounters/{id}/labs:
+    get:
+      tags:
+      - 09 · Nurse
+      summary: Lab results (nursing)
+      operationId: nurseEncounterLabs
+      parameters:
+      - {name: id, in: path, required: true, schema: {type: integer, format: int64}}
+      responses:
+        '200':
+          description: List of lab results
+  /api/v1/doctor/me/patients/{patientId}/sex:
+    put:
+      tags:
+      - 06 · Doctor — patients & documents
+      summary: Record the patient's sex
+      description: 'Body {"sex": "FEMALE" | "MALE" | null}. Stored in patient_profile.sex (null = not recorded); audited.
+        Assigned patients only. Nurses use /api/v1/nurse/me/patients/{patientId}/sex.'
+      operationId: setPatientSex
+      parameters:
+      - {name: patientId, in: path, required: true, schema: {type: integer, format: int64}}
+      responses:
+        '200':
+          description: '{patientId, sex}'
+        '400':
+          description: Value other than FEMALE, MALE or null
+        '404':
+          description: Patient not assigned to the caller
+  /api/v1/nurse/me/patients/{patientId}/sex:
+    put:
+      tags:
+      - 09 · Nurse
+      summary: Record the patient's sex (nursing)
+      operationId: nurseSetPatientSex
+      parameters:
+      - {name: patientId, in: path, required: true, schema: {type: integer, format: int64}}
+      responses:
+        '200':
+          description: '{patientId, sex}'
+  /api/v1/doctor/me/encounters/{id}/deterioration-risk:
+    post:
+      tags:
+      - 06 · Doctor — patients & documents
+      summary: Estimate deterioration risk
+      description: Builds the request from the encounter's timestamped vitals and active labs plus the patient's age and sex
+        (no names, identifiers or free text), calls the deterioration worker (POST /v1/deterioration/predict, port 8015,
+        timeout 5 s) and stores a new immutable estimate (ai_job feature_key=deterioration_6h; ai_result keeps the exact
+        request and answer; audit DETERIORATION_RISK_ASSESSED / _FAILED). Without any measurement, or for a patient under
+        14, the API abstains without calling the worker. Research prototype, decision support only, never shown to patients.
+      operationId: assessDeteriorationRisk
+      parameters:
+      - {name: id, in: path, required: true, schema: {type: integer, format: int64}}
+      responses:
+        '200':
+          description: The stored estimate (COMPLETED, ABSTAINED or FAILED with `retryable`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeteriorationEstimate'
+        '403':
+          description: Not a doctor
+        '404':
+          description: Encounter not assigned to the caller
+    get:
+      tags:
+      - 06 · Doctor — patients & documents
+      summary: Latest deterioration risk
+      operationId: latestDeteriorationRisk
+      parameters:
+      - {name: id, in: path, required: true, schema: {type: integer, format: int64}}
+      responses:
+        '200':
+          description: Latest estimate (doctor view)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeteriorationEstimate'
+        '404':
+          description: No estimate yet, or encounter not assigned
+  /api/v1/doctor/me/encounters/{id}/deterioration-risk/history:
+    get:
+      tags:
+      - 06 · Doctor — patients & documents
+      summary: Deterioration risk over time
+      description: Every estimate of the encounter, oldest first (at most 200) - jobId, status, completedAt, predictionTime,
+        calibratedRisk, riskBand, completeness, reviewStatus - for the risk-over-time chart.
+      operationId: deteriorationRiskHistory
+      parameters:
+      - {name: id, in: path, required: true, schema: {type: integer, format: int64}}
+      responses:
+        '200':
+          description: Series of estimates
+  /api/v1/doctor/me/encounters/{id}/deterioration-risk/{jobId}/review:
+    post:
+      tags:
+      - 06 · Doctor — patients & documents
+      summary: Review a deterioration estimate
+      description: 'Body {"decision": "ACCEPTED" | "REJECTED", "comment"?: string}. Completed estimates only (409 otherwise).
+        Sets ai_result.clinician_review_status; the decision and comment are audited (DETERIORATION_RISK_REVIEWED) and added
+        to the timeline (CLINICIAN_REVIEWED).'
+      operationId: reviewDeteriorationRisk
+      parameters:
+      - {name: id, in: path, required: true, schema: {type: integer, format: int64}}
+      - {name: jobId, in: path, required: true, schema: {type: integer, format: int64}}
+      responses:
+        '200':
+          description: The reviewed estimate
+        '409':
+          description: Estimate not completed
+  /api/v1/nurse/me/encounters/{id}/deterioration-risk:
+    get:
+      tags:
+      - 09 · Nurse
+      summary: Latest deterioration risk (nursing)
+      description: Band, completeness, missing inputs, quality flags and NEWS2-lite only; no probability and no factors.
+      operationId: nurseLatestDeteriorationRisk
+      parameters:
+      - {name: id, in: path, required: true, schema: {type: integer, format: int64}}
+      responses:
+        '200':
+          description: Nurse view of the latest estimate
+        '404':
+          description: No estimate yet, or encounter not assigned
 components:
   schemas:
+    MeasurementBatch:
+      type: object
+      properties:
+        vitals:
+          type: array
+          maxItems: 7
+          items: {type: object, required: [type, value], properties: {type: {type: string, example: HEART_RATE}, value: {type: number}}}
+        vitalsAt: {type: string, format: date-time}
+        labs:
+          type: array
+          maxItems: 13
+          items: {type: object, required: [type, value], properties: {type: {type: string, example: LACTATE}, value: {type: number}}}
+        labsAt: {type: string, format: date-time, description: Sample time shared by all labs}
+        source: {type: string, maxLength: 100}
+        updateRisk: {type: boolean}
+    DeteriorationEstimate:
+      type: object
+      properties:
+        jobId: {type: integer, format: int64}
+        status: {type: string, enum: [COMPLETED, ABSTAINED, FAILED]}
+        calibratedRisk: {type: number, nullable: true, description: Probability of sepsis onset within about 6 h (doctor view only)}
+        riskBand: {type: string, enum: [low, elevated, high], nullable: true}
+        threshold: {type: number}
+        completeness: {type: string, enum: [FULL, PARTIAL], nullable: true}
+        topFactors:
+          type: array
+          items: {type: object, properties: {feature: {type: string}, label: {type: string}, value: {type: number, nullable: true}, direction: {type: string}, contribution: {type: number}}}
+        missingInputs: {type: array, items: {type: string}}
+        qualityFlags: {type: array, items: {type: string}}
+        news2Lite: {type: integer, nullable: true}
+        predictionTime: {type: string}
+        modelVersion: {type: string}
+        reviewStatus: {type: string, enum: [PENDING, ACCEPTED, REJECTED]}
+        reviewComment: {type: string, nullable: true}
+        errorCode: {type: string}
+        errorMessage: {type: string}
+        retryable: {type: boolean}
     VitalInput:
       type: object
       properties:
