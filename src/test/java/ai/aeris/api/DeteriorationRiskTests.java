@@ -189,6 +189,19 @@ class DeteriorationRiskTests {
       new HttpEntity<>(bearer(nurse())), Map.class).getStatusCode());
   }
 
+  @Test void theDoctorIsAlertedOnceWhenTheRiskBecomesHigh() {
+    String doctor = doctor();
+    long enc = encounter(doctor);
+    long doctorId = jdbc.queryForObject("select id from app_user where email='doctor@aeris.test'", Long.class);
+    String like = "%encounter #" + enc + ")%";
+    assertEquals(HttpStatus.OK, post("/api/v1/doctor/me/encounters/" + enc + "/measurements", doctor, batch(true, 2.8)).getStatusCode());
+    assertEquals(1, count("select count(*) from notification where recipient_id=? and kind='DETERIORATION_ALERT' and body like ?", doctorId, like));
+    assertEquals(1, count("select count(*) from encounter_event where encounter_id=? and event_type='DETERIORATION_ALERT'", enc));
+    // still high: no second alert
+    assertEquals(HttpStatus.OK, post("/api/v1/doctor/me/encounters/" + enc + "/measurements", doctor, batch(true, 3.1)).getStatusCode());
+    assertEquals(1, count("select count(*) from notification where recipient_id=? and kind='DETERIORATION_ALERT' and body like ?", doctorId, like));
+  }
+
   @Test void oneImpossibleValueBlocksTheWholeSave() {
     String doctor = doctor();
     long enc = encounter(doctor);

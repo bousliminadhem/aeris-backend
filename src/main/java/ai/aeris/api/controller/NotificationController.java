@@ -63,6 +63,24 @@ public class NotificationController {
     return readAll(doctor);
   }
 
+  @Operation(summary = "Nurse notifications", description = "Backend-owned notifications for the caller (admissions and transfers into covered units).")
+  @GetMapping("/api/v1/nurse/me/notifications")
+  Map<String,Object> nurseNotifications(Authentication auth) {
+    return box(care.actor(auth));
+  }
+
+  @Operation(summary = "Mark a nurse notification read", description = "Own notifications only.")
+  @PatchMapping("/api/v1/nurse/me/notifications/{id}/read") @Transactional
+  Map<String,Object> nurseMarkRead(@PathVariable long id,Authentication auth) {
+    return markRead(id, care.actor(auth));
+  }
+
+  @Operation(summary = "Mark all nurse notifications read", description = "Bulk update for the caller.")
+  @PostMapping("/api/v1/nurse/me/notifications/read-all") @Transactional
+  Map<String,Object> nurseReadAll(Authentication auth) {
+    return readAll(care.actor(auth));
+  }
+
   private Map<String,Object> box(long recipient) {
     Long unread = care.db().queryForObject("select count(*) from notification where recipient_id=? and read_at is null", Long.class, recipient);
     List<Map<String,Object>> items = care.db().queryForList(

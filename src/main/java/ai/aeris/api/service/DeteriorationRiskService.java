@@ -247,7 +247,25 @@ public class DeteriorationRiskService {
       db.update("update ai_job set status=?,model_version=?,completed_at=UTC_TIMESTAMP(6),error_code=null,error_message=null where id=? and status='PROCESSING'",
         status, modelVersion, jobId);
       audit(actor, "DETERIORATION_RISK_ASSESSED", jobId, detail);
+      if ("COMPLETED".equals(status) && "high".equals(band)) alertIfNewlyHigh(jobId);
     });
+  }
+
+  /**
+   * First estimate of a high band after a lower one (or after none): notify the encounter's doctor
+   * and mark the timeline. Repeated high estimates do not notify again, so the bell stays meaningful.
+   */
+  private void alertIfNewlyHigh(long jobId) {
+    Map<String,Object> job = db.queryForMap("select j.encounter_id,e.doctor_id,u.display_name patient_name from ai_job j join encounter e on e.id=j.encounter_id "
+      + "join app_user u on u.id=e.patient_id where j.id=?", jobId);
+    List<String> previous = db.queryForList("select json_unquote(json_extract(r.result_json,'$.risk_band')) from ai_job j join ai_result r on r.job_id=j.id "
+      + "where j.encounter_id=? and j.feature_key=? and j.status='COMPLETED' and j.id<? order by j.id desc limit 1", String.class, job.get("encounter_id"), FEATURE, jobId);
+    if (!previous.isEmpty() && "high".equals(previous.get(0))) return;
+    db.update("insert into encounter_event(encounter_id,organization_id,actor_id,event_type,label,details_json) select id,organization_id,null,'DETERIORATION_ALERT',?,? from encounter where id=?",
+      "Deterioration risk crossed the alarm threshold", Json.write(Map.of("jobId", jobId)), job.get("encounter_id"));
+    db.update("insert into notification(organization_id,recipient_id,kind,title,body) select organization_id,?,'DETERIORATION_ALERT',?,? from app_user where id=?",
+      job.get("doctor_id"), "Deterioration alert · " + job.get("patient_name"),
+      "The deterioration estimate is now in the high band. Please review the patient (encounter #" + job.get("encounter_id") + ").", job.get("doctor_id"));
   }
 
   private void fail(long jobId, long actor, Failure f) {
