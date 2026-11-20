@@ -8,6 +8,7 @@ import ai.aeris.api.dto.ClinicDtos.UnitInput;
 import ai.aeris.api.dto.ClinicDtos.UnitPatch;
 import ai.aeris.api.repository.CareRepository;
 import ai.aeris.api.service.ClinicService;
+import ai.aeris.api.service.NurseAccessService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -29,8 +30,9 @@ import static ai.aeris.api.common.ApiErrors.*;
 public class FacilityAdminController {
   private final CareRepository care;
   private final ClinicService clinic;
+  private final NurseAccessService access;
 
-  FacilityAdminController(CareRepository care, ClinicService clinic) { this.care = care; this.clinic = clinic; }
+  FacilityAdminController(CareRepository care, ClinicService clinic, NurseAccessService access) { this.care = care; this.clinic = clinic; this.access = access; }
 
   @Operation(summary = "Facility layout", description = "Units with their rooms, beds (status, occupied or not), covering nurses, and the nurse directory.")
   @GetMapping
@@ -125,18 +127,19 @@ public class FacilityAdminController {
     unit(id, admin);
     care.one("select id from app_user where id=? and role='NURSE' and active and organization_id=?", in.nurseId(), clinic.organization(admin));
     care.db().update("insert ignore into nurse_unit_assignment(nurse_id,unit_id) values(?,?)", in.nurseId(), id);
-    clinic.grantUnitPatients(id, in.nurseId());
+    access.grantUnitPatients(id, in.nurseId());
     care.audit(admin, "NURSE_UNIT_ASSIGNED", "care_unit", id);
     return Map.of("unitId", id, "nurseId", in.nurseId());
   }
 
-  @Operation(summary = "Remove a nurse from a unit", description = "Future admissions no longer grant access. Existing patient access is kept so the chart trail stays readable.")
+  @Operation(summary = "Remove a nurse from a unit", description = "Future admissions no longer grant access, and access that came only from covering this unit ends now. Standing assignments are kept.")
   @DeleteMapping("/units/{id}/nurses/{nurseId}") @Transactional
   Map<String,Object> removeNurse(@PathVariable long id, @PathVariable long nurseId, Authentication auth) {
     long admin = care.actor(auth);
     unit(id, admin);
     care.db().update("delete from nurse_unit_assignment where nurse_id=? and unit_id=?", nurseId, id);
     care.audit(admin, "NURSE_UNIT_REMOVED", "care_unit", id);
+    access.revokeStale(admin);
     return Map.of("unitId", id, "nurseId", nurseId);
   }
 

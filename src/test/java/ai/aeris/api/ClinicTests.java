@@ -19,6 +19,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
+import ai.aeris.api.service.NurseAccessService;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -34,6 +35,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class ClinicTests {
   @Autowired TestRestTemplate rest;
   @Autowired JdbcTemplate jdbc;
+  @Autowired NurseAccessService access;
   private long patient;
   private String patientEmail;
   private String patientName;
@@ -134,6 +136,7 @@ class ClinicTests {
     Map mine = call(HttpMethod.GET, "/api/v1/patient/me/stay", login(patientEmail, PASSWORD), null).getBody();
     assertNotNull(mine.get("current"));
     assertFalse(String.valueOf(mine).toLowerCase().contains("risk"));
+    assertFalse(String.valueOf(mine).contains("QA sepsis watch"), "the admission reason is unreleased clinician text");
 
     assertEquals(HttpStatus.OK, call(HttpMethod.POST, "/api/v1/doctor/me/admissions/" + admission + "/discharge", doctor, Map.of("note", "QA done")).getStatusCode());
     assertEquals("CLEANING", bedStatus(ward[1]));
@@ -173,10 +176,56 @@ class ClinicTests {
     assertEquals(1, count("select count(*) from notification where recipient_id=? and kind='PATIENT_CHECKED_IN' and body like ?", doctorId, patientName + " %"));
     assertEquals(HttpStatus.CONFLICT, call(HttpMethod.POST, "/api/v1/nurse/me/appointments/" + appt + "/check-in", nurse, Map.of("roomId", room)).getStatusCode());
     assertNotNull(call(HttpMethod.GET, "/api/v1/patient/me/stay", login(patientEmail, PASSWORD), null).getBody().get("visit"));
+    long nurseId = jdbc.queryForObject("select id from app_user where email='nurse@aeris.test'", Long.class);
+    assertEquals("CHECK_IN", jdbc.queryForObject("select source from nurse_patient_assignment where nurse_id=? and patient_id=?", String.class, nurseId, patient),
+      "check-in gives the nurse visit-scoped access, not a standing assignment");
+    assertEquals(HttpStatus.OK, call(HttpMethod.GET, "/api/v1/nurse/me/encounters/" + enc, nurse, null).getStatusCode());
 
     // close the visit and the appointment so the demo arrivals list and rooms are left as they were
     jdbc.update("update encounter set status='CLOSED' where id=?", enc);
     jdbc.update("update appointment set status='COMPLETED' where id=?", appt);
+
+    // once the visit is over, nothing justifies the nurse's access any more
+    assertTrue(access.revokeStale(0) >= 1);
+    assertEquals(0, count("select count(*) from nurse_patient_assignment where nurse_id=? and patient_id=?", nurseId, patient));
+    assertEquals(HttpStatus.NOT_FOUND, call(HttpMethod.GET, "/api/v1/nurse/me/encounters/" + enc, nurse, null).getStatusCode());
+    assertEquals(1, count("select count(*) from audit_event where action='NURSE_ACCESS_REVOKED' and subject_id=?", patient));
+  }
+
+  @Test void nurseAccessFromAUnitEndsWithTheUnit() {
+    String doctor = doctor(), nurse = nurse(), admin = admin();
+    long nurseId = jdbc.queryForObject("select id from app_user where email='nurse@aeris.test'", Long.class);
+    long enc = encounter(doctor);
+    long[] icu = freeBed(doctor, "ICU");
+    long admission = ((Number) call(HttpMethod.POST, "/api/v1/doctor/me/encounters/" + enc + "/admit", doctor,
+      Map.of("unitId", icu[0], "bedId", icu[1], "reason", "QA access")).getBody().get("admissionId")).longValue();
+    assertEquals("UNIT", jdbc.queryForObject("select source from nurse_patient_assignment where nurse_id=? and patient_id=?", String.class, nurseId, patient));
+    assertEquals(HttpStatus.OK, call(HttpMethod.GET, "/api/v1/nurse/me/encounters/" + enc, nurse, null).getStatusCode());
+
+    // taken off the unit: the access that came from it ends at once; put back: it returns
+    try {
+      assertEquals(HttpStatus.OK, call(HttpMethod.DELETE, "/api/v1/admin/facility/units/" + icu[0] + "/nurses/" + nurseId, admin, null).getStatusCode());
+      assertEquals(HttpStatus.NOT_FOUND, call(HttpMethod.GET, "/api/v1/nurse/me/encounters/" + enc, nurse, null).getStatusCode());
+    } finally {
+      assertEquals(HttpStatus.OK, call(HttpMethod.POST, "/api/v1/admin/facility/units/" + icu[0] + "/nurses", admin, Map.of("nurseId", nurseId)).getStatusCode());
+    }
+    assertEquals(HttpStatus.OK, call(HttpMethod.GET, "/api/v1/nurse/me/encounters/" + enc, nurse, null).getStatusCode());
+
+    // discharged: the outgoing shift keeps access for the grace period, then it ends
+    assertEquals(HttpStatus.OK, call(HttpMethod.POST, "/api/v1/doctor/me/admissions/" + admission + "/discharge", doctor, Map.of()).getStatusCode());
+    assertEquals(HttpStatus.OK, call(HttpMethod.GET, "/api/v1/nurse/me/encounters/" + enc, nurse, null).getStatusCode());
+    jdbc.update("update bed_assignment set to_at=UTC_TIMESTAMP(6)-interval ? hour where admission_id=?", NurseAccessService.GRACE_HOURS + 1, admission);
+    access.revokeStale(0);
+    assertEquals(HttpStatus.NOT_FOUND, call(HttpMethod.GET, "/api/v1/nurse/me/encounters/" + enc, nurse, null).getStatusCode());
+    assertTrue(count("select count(*) from audit_event where action='NURSE_ACCESS_REVOKED' and subject_id=?", patient) >= 2);
+
+    // standing assignments are never touched
+    jdbc.update("insert into nurse_patient_assignment(nurse_id,patient_id) values(?,?)", nurseId, patient);
+    access.revokeStale(0);
+    assertEquals(1, count("select count(*) from nurse_patient_assignment where nurse_id=? and patient_id=? and source is null", nurseId, patient));
+    jdbc.update("delete from nurse_patient_assignment where nurse_id=? and patient_id=?", nurseId, patient);
+
+    assertEquals(HttpStatus.OK, call(HttpMethod.POST, "/api/v1/nurse/me/beds/" + icu[1] + "/ready", nurse, null).getStatusCode());
   }
 
   @Test void adminBuildsTheLayoutButNeverSeesWhoIsInABed() {

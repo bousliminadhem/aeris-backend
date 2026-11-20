@@ -48,6 +48,8 @@ import static ai.aeris.api.common.ApiErrors.*;
  */
 @Service
 public class DeteriorationRiskService {
+  /** The alarm threshold is a reference from the research report, not a validated cut-off. */
+  public static final String THRESHOLD_STATUS = "pending clinical sign-off";
   public static final String FEATURE = "deterioration_6h";
   public static final String SUBJECT = "encounter";
   public static final Set<String> VITALS = Set.of("HEART_RATE", "SPO2", "RESP_RATE", "TEMPERATURE", "BP_SYSTOLIC", "BP_DIASTOLIC", "MAP");
@@ -262,10 +264,10 @@ public class DeteriorationRiskService {
       + "where j.encounter_id=? and j.feature_key=? and j.status='COMPLETED' and j.id<? order by j.id desc limit 1", String.class, job.get("encounter_id"), FEATURE, jobId);
     if (!previous.isEmpty() && "high".equals(previous.get(0))) return;
     db.update("insert into encounter_event(encounter_id,organization_id,actor_id,event_type,label,details_json) select id,organization_id,null,'DETERIORATION_ALERT',?,? from encounter where id=?",
-      "Deterioration risk crossed the alarm threshold", Json.write(Map.of("jobId", jobId)), job.get("encounter_id"));
+      "Deterioration risk crossed the alarm threshold (threshold pending clinical sign-off)", Json.write(Map.of("jobId", jobId)), job.get("encounter_id"));
     db.update("insert into notification(organization_id,recipient_id,kind,title,body) select organization_id,?,'DETERIORATION_ALERT',?,? from app_user where id=?",
       job.get("doctor_id"), "Deterioration alert · " + job.get("patient_name"),
-      "The deterioration estimate is now in the high band. Please review the patient (encounter #" + job.get("encounter_id") + ").", job.get("doctor_id"));
+      "The deterioration estimate is now in the high band. Research model; the alarm threshold is pending clinical sign-off. Please review the patient (encounter #" + job.get("encounter_id") + ").", job.get("doctor_id"));
   }
 
   private void fail(long jobId, long actor, Failure f) {
@@ -382,6 +384,7 @@ public class DeteriorationRiskService {
       if (full) {
         v.put("calibratedRisk", result.get("calibrated_risk"));
         v.put("threshold", result.get("threshold"));
+        v.put("thresholdStatus", THRESHOLD_STATUS);
         v.put("horizonHours", result.get("horizon_hours"));
         v.put("topFactors", result.getOrDefault("top_factors", List.of()));
         v.put("hoursOfData", result.get("hours_of_data"));
@@ -434,6 +437,7 @@ public class DeteriorationRiskService {
     out.put("state", state);
     out.put("modelVersion", ready.get("model_version"));
     out.put("threshold", ready.get("threshold"));
+    out.put("thresholdStatus", THRESHOLD_STATUS);
     out.put("evaluation", ready.get("evaluation"));
     out.put("checkedAt", Instant.now().toString());
     out.put("estimates", db.queryForObject("select count(*) from ai_job where feature_key=?", Long.class, FEATURE));

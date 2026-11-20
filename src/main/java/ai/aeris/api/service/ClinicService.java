@@ -179,16 +179,6 @@ public class ClinicService {
     return Period.between(born, LocalDate.now()).getYears();
   }
 
-  /** Nurses covering a unit get access to every patient admitted there (the usual nurse checks then apply). */
-  public void grantUnitNurses(long unitId, long patientId) {
-    db.update("insert ignore into nurse_patient_assignment(nurse_id,patient_id) select nurse_id,? from nurse_unit_assignment where unit_id=?", patientId, unitId);
-  }
-
-  /** A nurse who starts covering a unit gets access to the patients already admitted there. */
-  public void grantUnitPatients(long unitId, long nurseId) {
-    db.update("insert ignore into nurse_patient_assignment(nurse_id,patient_id) select ?,patient_id from admission where unit_id=? and status='ADMITTED'", nurseId, unitId);
-  }
-
   public List<Long> nurseUnits(long nurse) {
     return db.queryForList("select unit_id from nurse_unit_assignment where nurse_id=? order by unit_id", Long.class, nurse);
   }

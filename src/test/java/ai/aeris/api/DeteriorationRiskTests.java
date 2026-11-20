@@ -157,6 +157,7 @@ class DeteriorationRiskTests {
     Map<String,Object> risk = (Map<String,Object>) r.getBody().get("risk");
     assertEquals("COMPLETED", risk.get("status"));
     assertEquals(0.0979, ((Number) risk.get("calibratedRisk")).doubleValue(), 1e-9);
+    assertEquals("pending clinical sign-off", risk.get("thresholdStatus"));
     assertEquals("high", risk.get("riskBand"));
     assertFalse(((List<?>) risk.get("topFactors")).isEmpty());
 
@@ -184,6 +185,7 @@ class DeteriorationRiskTests {
     assertEquals("READY", r.getBody().get("state"));
     assertEquals("deterioration-lgbm-full-final_v1", r.getBody().get("modelVersion"));
     assertTrue(String.valueOf(r.getBody().get("evaluation")).contains("0.7704"));
+    assertEquals("pending clinical sign-off", r.getBody().get("thresholdStatus"));
     assertFalse(String.valueOf(r.getBody()).contains("127.0.0.1"), "the worker URL never leaks");
     assertEquals(HttpStatus.FORBIDDEN, rest.exchange("/api/v1/doctor/me/deterioration/model", HttpMethod.GET,
       new HttpEntity<>(bearer(nurse())), Map.class).getStatusCode());

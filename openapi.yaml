@@ -3448,7 +3448,7 @@ paths:
       tags:
       - 06 · Doctor — patients & documents
       summary: Deterioration model status
-      description: Whether the deterioration worker is ready, its model version, alarm threshold and the locked set B
+      description: Whether the deterioration worker is ready, its model version, alarm threshold (thresholdStatus 'pending clinical sign-off') and the locked set B
         evaluation figures (served model and NEWS2-lite reference), read by the worker from its pre-registered report.
         Cached 15 s. Never exposes the worker URL or token.
       operationId: deteriorationModel
@@ -3796,7 +3796,7 @@ paths:
       tags:
       - 16 · Clinic — rooms, admissions, rounds
       summary: Check a patient in
-      description: 'Opens an OUTPATIENT encounter for a confirmed appointment of today in a consultation room; the doctor is notified. 409 if already checked in.'
+      description: 'Opens an OUTPATIENT encounter for a confirmed appointment of today in a consultation room; the doctor is notified. 409 if already checked in. The nurse gets access to the patient only while the visit is open and at most 12 h (audited).'
       operationId: checkIn
       requestBody:
         required: true
@@ -3813,7 +3813,7 @@ paths:
       tags:
       - 16 · Clinic — rooms, admissions, rounds
       summary: My stay
-      description: 'The patient''s current admission (unit, room, bed, doctor), today''s checked-in visit and past stays. No risk estimates.'
+      description: 'The patient''s current admission (unit, room, bed, doctor), today''s checked-in visit and past stays. No risk estimates and no admission reason (unreleased clinician text).'
       operationId: myStay
       responses:
         '200':
@@ -3965,7 +3965,7 @@ paths:
       tags:
       - 10 · Administrator
       summary: Remove a nurse from a unit
-      description: 'Future admissions no longer grant access; existing access is kept.'
+      description: 'Future admissions no longer grant access, and access that came only from covering this unit ends now (audited as NURSE_ACCESS_REVOKED). Standing assignments are kept.'
       operationId: removeNurse
       responses:
         '200':
@@ -3995,6 +3995,7 @@ components:
         calibratedRisk: {type: number, nullable: true, description: Probability of sepsis onset within about 6 h (doctor view only)}
         riskBand: {type: string, enum: [low, elevated, high], nullable: true}
         threshold: {type: number}
+        thresholdStatus: {type: string, description: Always 'pending clinical sign-off' (the alarm threshold is a reference, not a validated cut-off)}
         completeness: {type: string, enum: [FULL, PARTIAL], nullable: true}
         topFactors:
           type: array

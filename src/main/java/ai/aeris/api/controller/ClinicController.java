@@ -8,6 +8,7 @@ import ai.aeris.api.dto.ClinicDtos.RoundsInput;
 import ai.aeris.api.dto.ClinicDtos.TransferInput;
 import ai.aeris.api.repository.CareRepository;
 import ai.aeris.api.service.ClinicService;
+import ai.aeris.api.service.NurseAccessService;
 import ai.aeris.api.service.ClinicService.Viewer;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -42,8 +43,9 @@ public class ClinicController {
 
   private final CareRepository care;
   private final ClinicService clinic;
+  private final NurseAccessService access;
 
-  ClinicController(CareRepository care, ClinicService clinic) { this.care = care; this.clinic = clinic; }
+  ClinicController(CareRepository care, ClinicService clinic, NurseAccessService access) { this.care = care; this.clinic = clinic; this.access = access; }
 
   // ------------------------------------------------------------------ doctor
   @Operation(summary = "Ward board", description = "Every unit, room and bed of the clinic. Beds of the doctor's own patients show the patient, day of stay, "
@@ -110,7 +112,7 @@ public class ClinicController {
       + "values(?,?,?,?,?,?,?,?,UTC_TIMESTAMP(6),?)", enc.get("organization_id"), patient, id, in.unitId(), in.bedId(), care.number(enc, "doctor_id"), in.reason().trim(), hours, doctor);
     care.db().update("insert into bed_assignment(admission_id,bed_id,from_at,moved_by,reason) values(?,?,UTC_TIMESTAMP(6),?,?)", admission, in.bedId(), doctor, "Admission");
     care.db().update("update encounter set visit_type='INPATIENT',version=version+1 where id=?", id);
-    clinic.grantUnitNurses(in.unitId(), patient);
+    access.grantUnitNurses(in.unitId(), patient);
     String where = unit.get("name") + " · " + bed;
     care.event(id, doctor, "PATIENT_ADMITTED", "Admitted to " + where, Json.write(Map.of("admissionId", admission, "unitId", in.unitId(), "bedId", in.bedId(), "observationHours", hours)));
     care.audit(doctor, "PATIENT_ADMITTED", "admission", admission);
@@ -136,7 +138,8 @@ public class ClinicController {
     care.db().update("insert into bed_assignment(admission_id,bed_id,from_at,moved_by,reason) values(?,?,UTC_TIMESTAMP(6),?,?)", id, in.bedId(), doctor,
       in.reason() == null || in.reason().isBlank() ? "Transfer" : in.reason().trim());
     long patient = care.number(a, "patient_id");
-    clinic.grantUnitNurses(unitId, patient);
+    access.grantUnitNurses(unitId, patient);
+    access.revokeStale(doctor);
     String where = unit.get("name") + " · " + bed;
     care.event(care.number(a, "encounter_id"), doctor, "PATIENT_TRANSFERRED", "Moved to " + where, Json.write(Map.of("admissionId", id, "bedId", in.bedId())));
     care.audit(doctor, "PATIENT_TRANSFERRED", "admission", id);
@@ -154,6 +157,7 @@ public class ClinicController {
       doctor, in.note() == null || in.note().isBlank() ? null : in.note().trim(), id);
     care.event(care.number(a, "encounter_id"), doctor, "PATIENT_DISCHARGED", "Discharged from " + a.get("unit_name"), Json.write(Map.of("admissionId", id)));
     care.audit(doctor, "PATIENT_DISCHARGED", "admission", id);
+    access.revokeStale(doctor);
     return Map.of("admissionId", id, "status", "DISCHARGED");
   }
 
@@ -242,7 +246,8 @@ public class ClinicController {
   }
 
   @Operation(summary = "Check a patient in", description = "Opens an OUTPATIENT encounter for a confirmed appointment of today, in a consultation room of a covered unit. "
-    + "The doctor is notified; the nurse can then record vitals. One check-in per appointment (409 otherwise).")
+    + "The doctor is notified; the nurse can then record vitals. One check-in per appointment (409 otherwise). "
+    + "The nurse sees the patient only while the visit is open, for at most " + NurseAccessService.GRACE_HOURS + " h.")
   @PostMapping("/nurse/me/appointments/{id}/check-in") @Transactional
   Map<String,Object> checkIn(@PathVariable long id, @Valid @RequestBody CheckInInput in, Authentication auth) {
     long nurse = care.actor(auth);
@@ -258,7 +263,7 @@ public class ClinicController {
       reason.length() >= 4 ? reason : "Outpatient visit", in.roomId());
     long patient = care.number(appt, "patient_id");
     care.db().update("insert ignore into doctor_patient_assignment(doctor_id,patient_id) values(?,?)", appt.get("doctor_id"), patient);
-    care.db().update("insert ignore into nurse_patient_assignment(nurse_id,patient_id) values(?,?)", nurse, patient);
+    access.grantCheckIn(nurse, patient, nurse);
     care.event(enc, nurse, "ENCOUNTER_CREATED", "OUTPATIENT encounter opened at check-in", null);
     care.event(enc, nurse, "PATIENT_CHECKED_IN", "Checked in · room " + room.get("code"), Json.write(Map.of("appointmentId", id, "roomId", in.roomId())));
     care.audit(nurse, "PATIENT_CHECKED_IN", "encounter", enc);
@@ -273,8 +278,8 @@ public class ClinicController {
     long patient = care.actor(auth);
     List<Map<String,Object>> rows = care.db().queryForList(ADMISSION_VIEW + "where a.patient_id=? order by a.admitted_at desc limit 10", patient);
     Map<String,Object> out = new LinkedHashMap<>();
-    out.put("current", rows.stream().filter(r -> "ADMITTED".equals(r.get("status"))).findFirst().map(r -> admissionView(r, false)).orElse(null));
-    out.put("past", rows.stream().filter(r -> "DISCHARGED".equals(r.get("status"))).map(r -> admissionView(r, false)).toList());
+    out.put("current", rows.stream().filter(r -> "ADMITTED".equals(r.get("status"))).findFirst().map(this::patientStay).orElse(null));
+    out.put("past", rows.stream().filter(r -> "DISCHARGED".equals(r.get("status"))).map(this::patientStay).toList());
     List<Map<String,Object>> visit = care.db().queryForList("select r.code room_code,u.name unit_name,du.display_name doctor_name,date_format(e.checked_in_at,'%Y-%m-%dT%TZ') checked_in_at "
       + "from encounter e join room r on r.id=e.room_id join care_unit u on u.id=r.unit_id join app_user du on du.id=e.doctor_id "
       + "where e.patient_id=? and e.status in ('OPEN','REVIEWING') and e.checked_in_at>=UTC_TIMESTAMP()-interval 12 hour order by e.checked_in_at desc limit 1", patient);
@@ -306,6 +311,14 @@ public class ClinicController {
   private void notifyUnitNurses(long unitId, String title, String body) {
     for (Long nurse : care.db().queryForList("select n.nurse_id from nurse_unit_assignment n join app_user u on u.id=n.nurse_id where n.unit_id=? and u.active", Long.class, unitId))
       care.notify(nurse, "PATIENT_ADMITTED", title, body);
+  }
+
+  /** The patient's own view of a stay: where, who and since when. The admission reason is clinician
+   *  text that has not been released, so it stays out (like notes before release). */
+  private Map<String,Object> patientStay(Map<String,Object> r) {
+    Map<String,Object> v = admissionView(r, false);
+    v.remove("reason");
+    return v;
   }
 
   private Map<String,Object> admissionView(Map<String,Object> r, boolean withBeds) {
