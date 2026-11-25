@@ -53,7 +53,9 @@ public class OpenApiConfig {
             .contact(new Contact().name("AERIS engineering").url("https://github.com/ChedyKorbi/Aeris_ProjetFed_Backend"))
             .license(new License().name("Research prototype — synthetic data only")))
         .servers(List.of(
-            new Server().url("http://127.0.0.1:8088").description("Local API (loopback)"),
+            new Server().url("/").description("Current Host (Same Origin)"),
+            new Server().url("http://127.0.0.1:8088").description("Local API (127.0.0.1)"),
+            new Server().url("http://localhost:8088").description("Local API (localhost)"),
             new Server().url("http://127.0.0.1:3001/api/demo").description("Through the frontend BFF proxy")))
         .components(new Components().addSecuritySchemes(BEARER,
             new SecurityScheme()

@@ -32,7 +32,7 @@ public class GroundedContext {
       citations.add(Map.of("id","S1","label","Assigned encounter list","detail",rows.size()+" encounters"));
       packet.put("mode","QUEUE");
       packet.put("encountersText",text.toString());
-      packet.put("citationIds",List.of("S1"));
+      packet.put("citationIds",new ArrayList<>(List.of("S1")));
       packet.put("citations",citations);
       return packet;
     }
@@ -70,8 +70,8 @@ public class GroundedContext {
     if (!imaging.isEmpty()) packet.put("imagingMeta",imaging);
     List<Map<String,Object>> audio = (List<Map<String,Object>>) full.get("audio");
     if (!audio.isEmpty()) packet.put("audioMeta",audio);
-    packet.put("aiResultsStatus","No trained-model outputs are connected in this prototype. Do not invent findings, probabilities, heatmaps, scores, or citations from guidelines.");
-    packet.put("citationIds",citations.stream().map(c -> c.get("id")).toList());
+    packet.put("aiResultsStatus","No trained-model outputs are connected in this prototype. Do not invent findings, probabilities, heatmaps, or risk scores.");
+    packet.put("citationIds",new ArrayList<>(citations.stream().map(c -> c.get("id")).toList()));
     packet.put("citations",citations);
     return packet;
   }
@@ -95,7 +95,7 @@ public class GroundedContext {
     if (!encounters.isEmpty()) { packet.put("encounterHistory",encounters); citations.add(Map.of("id","S3","label","Encounter history","detail",encounters.size()+" encounters")); }
     packet.put("rule", "No trained-model outputs exist in this prototype; do not invent findings, risks, or guideline text; facts only from the packet, cited (S1) etc.");
     packet.put("citations",citations);
-    packet.put("citationIds",citations.stream().map(c -> c.get("id")).toList());
+    packet.put("citationIds",new ArrayList<>(citations.stream().map(c -> c.get("id")).toList()));
     return packet;
   }
 
@@ -119,7 +119,7 @@ public class GroundedContext {
     packet.put("patientFirstName",String.valueOf(account.get("display_name")).split(" ")[0]);
     packet.put("constraints","Never diagnosis, medication advice, doses, or interpretations beyond the released text. No other patients' data exists in this context. If information is missing, say so and point to the care team.");
     packet.put("citations",citations);
-    packet.put("citationIds",citations.stream().map(c -> c.get("id")).toList());
+    packet.put("citationIds",new ArrayList<>(citations.stream().map(c -> c.get("id")).toList()));
     return packet;
   }
 

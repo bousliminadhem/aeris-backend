@@ -25,6 +25,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
  */
 @Component
 public class LlmService {
+  private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(LlmService.class);
   private final String apiKey;
   private final String model;
   private final String url;
@@ -72,6 +73,8 @@ public class LlmService {
       payload.put("messages", messages);
       payload.put("temperature", TEMPERATURE);
       payload.put("max_tokens", MAX_TOKENS);
+      payload.put("reasoning_effort", "none");
+      log.info("Sending LLM request to {} with model '{}'", url, model);
       HttpRequest request = HttpRequest.newBuilder()
         .uri(URI.create(url))
         .timeout(Duration.ofSeconds(timeoutSeconds))
@@ -79,9 +82,22 @@ public class LlmService {
         .header("Content-Type", "application/json")
         .POST(HttpRequest.BodyPublishers.ofString(MAPPER.writeValueAsString(payload)))
         .build();
-      HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
-      if (response.statusCode() == 429) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "Model is busy — try again shortly");
+      HttpResponse<String> response = null;
+      for (int attempt = 1; attempt <= 3; attempt++) {
+        response = http.send(request, HttpResponse.BodyHandlers.ofString());
+        if (response.statusCode() == 200) break;
+        if (response.statusCode() == 503 || response.statusCode() == 429) {
+          log.warn("LLM upstream returned HTTP {} on model {} (attempt {}/3). Retrying...", response.statusCode(), model, attempt);
+          if (attempt < 3) {
+            try { Thread.sleep(2000L * attempt); } catch (InterruptedException ignored) {}
+            continue;
+          }
+        }
+        break;
+      }
+      if (response == null || response.statusCode() == 429) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "Model is busy — try again shortly");
       if (response.statusCode() != 200) {
+        log.error("LLM upstream error {} on URL {}: {}", response.statusCode(), url, response.body());
         throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Assistant upstream unavailable");
       }
       Map<String,Object> body = MAPPER.readValue(response.body(), Map.class);

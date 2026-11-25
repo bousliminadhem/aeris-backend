@@ -1,5 +1,6 @@
 package ai.aeris.api.dto;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 import java.util.List;
@@ -49,4 +50,10 @@ public final class GuidelineDtos {
       Double confidence) {}
 
   public record EntityBatch(@NotBlank @Size(max = 80) String modelVersion, @NotEmpty List<@Valid EntityItem> entities) {}
+
+  @JsonIgnoreProperties(ignoreUnknown = true)
+  public record RagResultItem(Long chunkId, Double score) {}
+
+  @JsonIgnoreProperties(ignoreUnknown = true)
+  public record RagSearchResponse(List<RagResultItem> results, Boolean indexed) {}
 }

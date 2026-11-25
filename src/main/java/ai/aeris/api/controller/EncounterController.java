@@ -20,6 +20,7 @@ import ai.aeris.api.domain.VitalRules;
 import ai.aeris.api.domain.VitalsFlags;
 import ai.aeris.api.repository.CareRepository;
 import ai.aeris.api.service.ChartAssembler;
+import ai.aeris.api.service.NoteEntityService;
 import ai.aeris.api.dto.EncounterDtos.CreateInput;
 import ai.aeris.api.dto.EncounterDtos.NoteInput;
 import ai.aeris.api.dto.EncounterDtos.ReassignInput;
@@ -47,7 +48,8 @@ public class EncounterController {
   private final CareRepository care;
   private final ChartAssembler chart;
   private final VitalsFlags flags;
-  EncounterController(CareRepository care,ChartAssembler chart,VitalsFlags flags) { this.care = care; this.chart = chart; this.flags = flags; }
+  private final NoteEntityService noteEntities;
+  EncounterController(CareRepository care,ChartAssembler chart,VitalsFlags flags,NoteEntityService noteEntities) { this.care = care; this.chart = chart; this.flags = flags; this.noteEntities = noteEntities; }
   @Operation(summary = "Triage queue", description = "Encounters assigned to the caller, newest first.")
   @GetMapping("/doctor/me/encounters")
   List<Map<String,Object>> list(@RequestParam(required=false) String status,@RequestParam(required=false) String q,@RequestParam(required=false) String cursor,Authentication auth) {
@@ -187,6 +189,7 @@ public class EncounterController {
     long noteId = care.insert("insert into clinical_note(encounter_id,author_id,body,status) values(?,?,?,'DRAFT')",id,doctor,input.body().trim());
     care.event(id,doctor,"NOTE_ADDED","Clinical note added",Json.write(Map.of("noteId",noteId)));
     care.audit(doctor,"CLINICAL_NOTE_ADDED","clinical_note",noteId);
+    noteEntities.enqueue(noteId, doctor);
     return Map.of("id",noteId,"status","DRAFT");
   }
 

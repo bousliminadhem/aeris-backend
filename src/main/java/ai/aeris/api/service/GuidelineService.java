@@ -137,6 +137,23 @@ public class GuidelineService {
         GuidelineChunker.estimateTokens(trimmed), blank(strength), sha256(trimmed));
   }
 
+  /** All ACTIVE chunks of APPROVED documents, across organizations, for the worker's /reindex pull. */
+  public List<Map<String, Object>> export() {
+    return export(null);
+  }
+
+  /** Organization-scoped variant; {@code null} returns every organization's chunks. */
+  public List<Map<String, Object>> export(Long organizationId) {
+    String sql = "select c.id as chunkId, c.document_id as documentId, d.title as documentTitle, "
+        + "c.section, c.content, c.ordinal, c.strength, c.token_count as tokenCount "
+        + "from guideline_chunk c join guideline_document d on d.id=c.document_id "
+        + "where c.status='ACTIVE' and d.status='APPROVED'";
+    if (organizationId != null) sql += " and d.organization_id=?";
+    sql += " order by d.id, c.ordinal";
+    if (organizationId == null) return care.db().queryForList(sql);
+    return care.db().queryForList(sql, organizationId);
+  }
+
   private static String blank(String value) { return value == null || value.isBlank() ? null : value.trim(); }
 
   private static String sha256(String value) {

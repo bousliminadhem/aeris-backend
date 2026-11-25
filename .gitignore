@@ -33,6 +33,10 @@ build/
 .vscode/
 
 local-env.ps1
+run-backend.ps1
+.env
+.env.*
+!.env.example
 
 storage/
 

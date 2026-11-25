@@ -91,6 +91,20 @@ public class GuidelineController {
     guidelines.deleteChunk(care.actor(auth), chunkId);
   }
 
+  // ---------------- export for the NLP worker (worker-token protected) ----------------
+
+  @Operation(summary = "Export approved guideline chunks (worker only)", description = "All ACTIVE chunks of APPROVED documents, for the NLP worker's /reindex pull. Requires the X-Aeris-Worker-Token service header.")
+  @GetMapping("/admin/guidelines/export")
+  List<Map<String, Object>> export(Authentication auth,
+      @RequestHeader(value = "X-Aeris-Worker-Token", required = false) String presented,
+      @RequestParam(required = false) Long organizationId) {
+    if (!workerToken.isBlank()) {
+      if (presented == null || !java.security.MessageDigest.isEqual(workerToken.getBytes(java.nio.charset.StandardCharsets.UTF_8), presented.getBytes(java.nio.charset.StandardCharsets.UTF_8)))
+        throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN, "Export must come from the NLP worker");
+    }
+    return guidelines.export(organizationId);
+  }
+
   // ---------------- note entities: doctor ----------------
 
   @Operation(summary = "Store note entities (worker only)", description = "NLP write path for the extraction worker, acting for the assigned doctor. Requires the X-Aeris-Worker-Token service header; a browser session alone is refused, so clinicians cannot author model output. Re-posting the same model version replaces that batch atomically (idempotent ingest).")
@@ -115,5 +129,11 @@ public class GuidelineController {
   @GetMapping("/doctor/me/encounters/{id}/entities")
   List<Map<String, Object>> encounterEntities(Authentication auth, @PathVariable long id) {
     return entities.forEncounter(care.actor(auth), id);
+  }
+
+  @Operation(summary = "Read note guideline suggestions", description = "Guideline suggestions triggered by active condition entities in this clinical note.")
+  @GetMapping("/doctor/me/notes/{noteId}/suggestions")
+  List<Map<String, Object>> noteSuggestions(Authentication auth, @PathVariable long noteId) {
+    return entities.suggestionsForNote(care.actor(auth), noteId);
   }
 }
