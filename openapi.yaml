@@ -65,6 +65,8 @@ tags:
   description: Reusable note templates, personal or shared
 - name: 15 · Guideline corpus (NLP / RAG)
   description: Curated guideline documents, chunk storage and note entity extraction (worker write path)
+- name: 16 · Clinic — rooms, admissions, rounds
+  description: Units, rooms and beds, admissions and transfers, nurse rounds and handoff, outpatient check-in, the patient's stay.
 paths:
   /api/v1/patient/me/vitals:
     get:
@@ -3430,8 +3432,584 @@ paths:
       responses:
         '200':
           description: OK
+  /api/v1/doctor/me/deterioration/inputs:
+    get:
+      tags:
+      - 06 · Doctor — patients & documents
+      summary: Deterioration model inputs
+      description: The 7 vitals and 13 lab results the deterioration model uses (type, label, unit, plausible range, form
+        group, required). The same limits are enforced when saving. Also served at /api/v1/nurse/me/deterioration/inputs.
+      operationId: deteriorationInputs
+      responses:
+        '200':
+          description: '{vitals: [...], labs: [...], requiredWindowHours: 12, labWindowHours: 48}'
+  /api/v1/doctor/me/deterioration/model:
+    get:
+      tags:
+      - 06 · Doctor — patients & documents
+      summary: Deterioration model status
+      description: Whether the deterioration worker is ready, its model version, alarm threshold (thresholdStatus 'pending clinical sign-off') and the locked set B
+        evaluation figures (served model and NEWS2-lite reference), read by the worker from its pre-registered report.
+        Cached 15 s. Never exposes the worker URL or token.
+      operationId: deteriorationModel
+      responses:
+        '200':
+          description: '{enabled, state: READY|LOADING|UNAVAILABLE|MISCONFIGURED, modelVersion, threshold, evaluation,
+            checkedAt, estimates}'
+  /api/v1/nurse/me/deterioration/inputs:
+    get:
+      tags:
+      - 09 · Nurse
+      summary: Deterioration model inputs (nursing)
+      operationId: nurseDeteriorationInputs
+      responses:
+        '200':
+          description: Same body as the doctor route
+  /api/v1/doctor/me/encounters/{id}/measurements:
+    post:
+      tags:
+      - 06 · Doctor — patients & documents
+      summary: Record measurements (vitals + labs)
+      description: Vitals share vitalsAt, labs share labsAt (the sample time, ISO-8601, within the last 7 days). Every value
+        is validated (VitalRules / LabRules) before anything is saved; a 400 lists each value to correct. Vitals fire the
+        usual observation flags; labs go to lab_result. One MEASUREMENTS_RECORDED timeline event, one audit event per row.
+        With updateRisk=true a deterioration estimate runs afterwards and is returned as `risk` (doctor view).
+      operationId: recordMeasurements
+      parameters:
+      - {name: id, in: path, required: true, schema: {type: integer, format: int64}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MeasurementBatch'
+      responses:
+        '200':
+          description: '{vitalIds: [...], labIds: [...], risk?: DeteriorationEstimate}'
+        '400':
+          description: A value outside its plausible range, an unknown type, a duplicate type or a missing/invalid time
+        '404':
+          description: Encounter not assigned to the caller
+        '409':
+          description: Encounter is closed
+  /api/v1/nurse/me/encounters/{id}/measurements:
+    post:
+      tags:
+      - 09 · Nurse
+      summary: Record measurements (nursing)
+      description: Same rules as the doctor route. With updateRisk=true `risk` is the nurse view (band, completeness and
+        missing inputs; no probability, no factors).
+      operationId: nurseRecordMeasurements
+      parameters:
+      - {name: id, in: path, required: true, schema: {type: integer, format: int64}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MeasurementBatch'
+      responses:
+        '200':
+          description: '{vitalIds, labIds, risk?}'
+        '400':
+          description: Invalid value or time
+        '404':
+          description: Encounter not assigned to the nurse
+  /api/v1/doctor/me/encounters/{id}/labs:
+    get:
+      tags:
+      - 06 · Doctor — patients & documents
+      summary: Lab results
+      description: Active lab results of an assigned encounter, newest first (id, type, value, unit, measuredAt, source,
+        enteredBy). Nurses use /api/v1/nurse/me/encounters/{id}/labs.
+      operationId: encounterLabs
+      parameters:
+      - {name: id, in: path, required: true, schema: {type: integer, format: int64}}
+      responses:
+        '200':
+          description: List of lab results
+        '404':
+          description: Encounter not assigned to the caller
+  /api/v1/nurse/me/encounters/{id}/labs:
+    get:
+      tags:
+      - 09 · Nurse
+      summary: Lab results (nursing)
+      operationId: nurseEncounterLabs
+      parameters:
+      - {name: id, in: path, required: true, schema: {type: integer, format: int64}}
+      responses:
+        '200':
+          description: List of lab results
+  /api/v1/doctor/me/patients/{patientId}/sex:
+    patch:
+      tags:
+      - 06 · Doctor — patients & documents
+      summary: Record the patient's sex
+      description: 'Body {"sex": "FEMALE" | "MALE" | null}. Stored in patient_profile.sex (null = not recorded); audited.
+        Assigned patients only. Nurses use /api/v1/nurse/me/patients/{patientId}/sex.'
+      operationId: setPatientSex
+      parameters:
+      - {name: patientId, in: path, required: true, schema: {type: integer, format: int64}}
+      responses:
+        '200':
+          description: '{patientId, sex}'
+        '400':
+          description: Value other than FEMALE, MALE or null
+        '404':
+          description: Patient not assigned to the caller
+  /api/v1/nurse/me/patients/{patientId}/sex:
+    patch:
+      tags:
+      - 09 · Nurse
+      summary: Record the patient's sex (nursing)
+      operationId: nurseSetPatientSex
+      parameters:
+      - {name: patientId, in: path, required: true, schema: {type: integer, format: int64}}
+      responses:
+        '200':
+          description: '{patientId, sex}'
+  /api/v1/doctor/me/encounters/{id}/deterioration-risk:
+    post:
+      tags:
+      - 06 · Doctor — patients & documents
+      summary: Estimate deterioration risk
+      description: Builds the request from the encounter's timestamped vitals and active labs plus the patient's age and sex
+        (no names, identifiers or free text), calls the deterioration worker (POST /v1/deterioration/predict, port 8015,
+        timeout 5 s) and stores a new immutable estimate (ai_job feature_key=deterioration_6h; ai_result keeps the exact
+        request and answer; audit DETERIORATION_RISK_ASSESSED / _FAILED). Without any measurement, or for a patient under
+        14, the API abstains without calling the worker. Research prototype, decision support only, never shown to patients.
+      operationId: assessDeteriorationRisk
+      parameters:
+      - {name: id, in: path, required: true, schema: {type: integer, format: int64}}
+      responses:
+        '200':
+          description: The stored estimate (COMPLETED, ABSTAINED or FAILED with `retryable`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeteriorationEstimate'
+        '403':
+          description: Not a doctor
+        '404':
+          description: Encounter not assigned to the caller
+    get:
+      tags:
+      - 06 · Doctor — patients & documents
+      summary: Latest deterioration risk
+      operationId: latestDeteriorationRisk
+      parameters:
+      - {name: id, in: path, required: true, schema: {type: integer, format: int64}}
+      responses:
+        '200':
+          description: Latest estimate (doctor view)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeteriorationEstimate'
+        '404':
+          description: No estimate yet, or encounter not assigned
+  /api/v1/doctor/me/encounters/{id}/deterioration-risk/history:
+    get:
+      tags:
+      - 06 · Doctor — patients & documents
+      summary: Deterioration risk over time
+      description: Every estimate of the encounter, oldest first (at most 200) - jobId, status, completedAt, predictionTime,
+        calibratedRisk, riskBand, completeness, reviewStatus - for the risk-over-time chart.
+      operationId: deteriorationRiskHistory
+      parameters:
+      - {name: id, in: path, required: true, schema: {type: integer, format: int64}}
+      responses:
+        '200':
+          description: Series of estimates
+  /api/v1/doctor/me/encounters/{id}/deterioration-risk/{jobId}/review:
+    post:
+      tags:
+      - 06 · Doctor — patients & documents
+      summary: Review a deterioration estimate
+      description: 'Body {"decision": "ACCEPTED" | "REJECTED", "comment"?: string}. Completed estimates only (409 otherwise).
+        Sets ai_result.clinician_review_status; the decision and comment are audited (DETERIORATION_RISK_REVIEWED) and added
+        to the timeline (CLINICIAN_REVIEWED).'
+      operationId: reviewDeteriorationRisk
+      parameters:
+      - {name: id, in: path, required: true, schema: {type: integer, format: int64}}
+      - {name: jobId, in: path, required: true, schema: {type: integer, format: int64}}
+      responses:
+        '200':
+          description: The reviewed estimate
+        '409':
+          description: Estimate not completed
+  /api/v1/nurse/me/encounters/{id}/deterioration-risk:
+    get:
+      tags:
+      - 09 · Nurse
+      summary: Latest deterioration risk (nursing)
+      description: Band, completeness, missing inputs, quality flags and NEWS2-lite only; no probability and no factors.
+      operationId: nurseLatestDeteriorationRisk
+      parameters:
+      - {name: id, in: path, required: true, schema: {type: integer, format: int64}}
+      responses:
+        '200':
+          description: Nurse view of the latest estimate
+        '404':
+          description: No estimate yet, or encounter not assigned
+  /api/v1/doctor/me/ward:
+    get:
+      tags:
+      - 16 · Clinic — rooms, admissions, rounds
+      summary: Ward board
+      description: 'Every unit, room and bed. Beds of the doctor''s own patients show patient, day of stay, round timing (ON_TIME, DUE, OVERDUE) and the deterioration estimate; other occupied beds only show occupied. Consultation rooms show the patient checked in.'
+      operationId: doctorWard
+      responses:
+        '200':
+          description: '{units: [{id, code, name, kind, rooms: [{id, code, kind, beds: [{id, label, status, stay}], visit}], summary}]}'
+  /api/v1/doctor/me/beds/available:
+    get:
+      tags:
+      - 16 · Clinic — rooms, admissions, rounds
+      summary: Free beds
+      description: 'Available beds per inpatient unit (emergency, ward, ICU).'
+      operationId: freeBeds
+      responses:
+        '200':
+          description: 'OK'
+  /api/v1/doctor/me/encounters/{id}/admission:
+    get:
+      tags:
+      - 16 · Clinic — rooms, admissions, rounds
+      summary: Stay of an encounter
+      description: 'The admission wrapping this encounter (current or past) with its bed history, or admission=null.'
+      operationId: encounterAdmission
+      responses:
+        '200':
+          description: 'OK'
+  /api/v1/doctor/me/encounters/{id}/admit:
+    post:
+      tags:
+      - 16 · Clinic — rooms, admissions, rounds
+      summary: Admit the patient
+      description: 'Admits the encounter''s patient to a bed of an emergency, ward or ICU unit. Encounter becomes INPATIENT, bed OCCUPIED, unit nurses get access and a notification. 409 if already admitted or the bed was just taken.'
+      operationId: admitPatient
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: '{unitId, bedId, reason, observationHours?}'
+      responses:
+        '200':
+          description: 'OK'
+  /api/v1/doctor/me/admissions/{id}/transfer:
+    post:
+      tags:
+      - 16 · Clinic — rooms, admissions, rounds
+      summary: Move the patient to another bed
+      description: 'Any free inpatient bed; the old bed goes to CLEANING and the move is kept in the bed history.'
+      operationId: transferPatient
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: '{bedId, reason?}'
+      responses:
+        '200':
+          description: 'OK'
+  /api/v1/doctor/me/admissions/{id}/discharge:
+    post:
+      tags:
+      - 16 · Clinic — rooms, admissions, rounds
+      summary: Discharge the patient
+      description: 'Ends the stay; the bed goes to CLEANING. The encounter stays open for notes, letters and release.'
+      operationId: dischargePatient
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: '{note?}'
+      responses:
+        '200':
+          description: 'OK'
+  /api/v1/doctor/me/admissions/{id}/rounds:
+    patch:
+      tags:
+      - 16 · Clinic — rooms, admissions, rounds
+      summary: Change the round interval
+      description: 'Hours between nurse measurements for this stay (1-24).'
+      operationId: setRoundInterval
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: '{observationHours}'
+      responses:
+        '200':
+          description: 'OK'
+  /api/v1/nurse/me/ward:
+    get:
+      tags:
+      - 16 · Clinic — rooms, admissions, rounds
+      summary: My units
+      description: 'Units the nurse covers with beds; the nurse''s patients show day of stay, last measurement, next round and the deterioration band (never the probability).'
+      operationId: nurseWard
+      responses:
+        '200':
+          description: 'OK'
+  /api/v1/nurse/me/beds/{id}/ready:
+    post:
+      tags:
+      - 16 · Clinic — rooms, admissions, rounds
+      summary: Bed cleaned
+      description: 'CLEANING to AVAILABLE for a bed of a covered unit.'
+      operationId: bedReady
+      responses:
+        '200':
+          description: 'OK'
+  /api/v1/nurse/me/handoff:
+    get:
+      tags:
+      - 16 · Clinic — rooms, admissions, rounds
+      summary: Shift handoff
+      description: 'Per inpatient of the nurse''s units: bed, day, band now and before the window, measurements, flags and events in the last hours (1-24, default 12), latest vitals, next round.'
+      operationId: nurseHandoff
+      responses:
+        '200':
+          description: 'OK'
+  /api/v1/nurse/me/arrivals:
+    get:
+      tags:
+      - 16 · Clinic — rooms, admissions, rounds
+      summary: Today''s arrivals
+      description: 'Confirmed appointments of today for a nurse covering an outpatient unit, with check-in state, and the consultation rooms (busy or free).'
+      operationId: nurseArrivals
+      responses:
+        '200':
+          description: 'OK'
+  /api/v1/nurse/me/appointments/{id}/check-in:
+    post:
+      tags:
+      - 16 · Clinic — rooms, admissions, rounds
+      summary: Check a patient in
+      description: 'Opens an OUTPATIENT encounter for a confirmed appointment of today in a consultation room; the doctor is notified. 409 if already checked in. The nurse gets access to the patient only while the visit is open and at most 12 h (audited).'
+      operationId: checkIn
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: '{roomId}'
+      responses:
+        '200':
+          description: 'OK'
+  /api/v1/patient/me/stay:
+    get:
+      tags:
+      - 16 · Clinic — rooms, admissions, rounds
+      summary: My stay
+      description: 'The patient''s current admission (unit, room, bed, doctor), today''s checked-in visit and past stays. No risk estimates and no admission reason (unreleased clinician text).'
+      operationId: myStay
+      responses:
+        '200':
+          description: 'OK'
+  /api/v1/nurse/me/notifications:
+    get:
+      tags:
+      - 12 · Notifications & digest
+      summary: Nurse notifications
+      description: 'Admissions and transfers into covered units; newest first.'
+      operationId: nurseNotifications
+      responses:
+        '200':
+          description: 'OK'
+  /api/v1/nurse/me/notifications/{id}/read:
+    patch:
+      tags:
+      - 12 · Notifications & digest
+      summary: Mark a nurse notification read
+      description: 'Own notifications only.'
+      operationId: nurseMarkRead
+      responses:
+        '200':
+          description: 'OK'
+  /api/v1/nurse/me/notifications/read-all:
+    post:
+      tags:
+      - 12 · Notifications & digest
+      summary: Mark all nurse notifications read
+      description: 'Bulk update for the caller.'
+      operationId: nurseReadAll
+      responses:
+        '200':
+          description: 'OK'
+  /api/v1/admin/facility:
+    get:
+      tags:
+      - 10 · Administrator
+      summary: Facility layout
+      description: 'Units with rooms, beds (status, occupied or not) and covering nurses, plus the nurse directory. Never patient names.'
+      operationId: facilityLayout
+      responses:
+        '200':
+          description: 'OK'
+  /api/v1/admin/facility/units:
+    post:
+      tags:
+      - 10 · Administrator
+      summary: Create a care unit
+      description: 'kind OUTPATIENT, EMERGENCY, WARD or ICU; observationHours default 1 (emergency, ICU) or 4.'
+      operationId: createUnit
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: '{code, name, kind, floorLabel?, observationHours?}'
+      responses:
+        '200':
+          description: 'OK'
+  /api/v1/admin/facility/units/{id}:
+    patch:
+      tags:
+      - 10 · Administrator
+      summary: Update a care unit
+      description: 'Name, floor, round interval, or active=false (refused while patients are admitted).'
+      operationId: updateUnit
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: '{name?, floorLabel?, observationHours?, active?}'
+      responses:
+        '200':
+          description: 'OK'
+  /api/v1/admin/facility/units/{id}/rooms:
+    post:
+      tags:
+      - 10 · Administrator
+      summary: Add a room
+      description: 'kind CONSULTATION, TRIAGE, WARD or ICU; beds = how many beds to create (A, B, C...).'
+      operationId: createRoom
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: '{code, kind, beds?}'
+      responses:
+        '200':
+          description: 'OK'
+  /api/v1/admin/facility/rooms/{id}/beds:
+    post:
+      tags:
+      - 10 · Administrator
+      summary: Add a bed
+      description: 'Adds one bed to a room.'
+      operationId: createBed
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: '{label}'
+      responses:
+        '200':
+          description: 'OK'
+  /api/v1/admin/facility/beds/{id}:
+    patch:
+      tags:
+      - 10 · Administrator
+      summary: Set a bed status
+      description: 'AVAILABLE, CLEANING or OUT_OF_SERVICE; refused while a patient is in the bed.'
+      operationId: setBedStatus
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: '{status}'
+      responses:
+        '200':
+          description: 'OK'
+  /api/v1/admin/facility/units/{id}/nurses:
+    post:
+      tags:
+      - 10 · Administrator
+      summary: Assign a nurse to a unit
+      description: 'Grants access to the patients admitted there now and later.'
+      operationId: assignNurse
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: '{nurseId}'
+      responses:
+        '200':
+          description: 'OK'
+  /api/v1/admin/facility/units/{id}/nurses/{nurseId}:
+    delete:
+      tags:
+      - 10 · Administrator
+      summary: Remove a nurse from a unit
+      description: 'Future admissions no longer grant access, and access that came only from covering this unit ends now (audited as NURSE_ACCESS_REVOKED). Standing assignments are kept.'
+      operationId: removeNurse
+      responses:
+        '200':
+          description: 'OK'
 components:
   schemas:
+    MeasurementBatch:
+      type: object
+      properties:
+        vitals:
+          type: array
+          maxItems: 7
+          items: {type: object, required: [type, value], properties: {type: {type: string, example: HEART_RATE}, value: {type: number}}}
+        vitalsAt: {type: string, format: date-time}
+        labs:
+          type: array
+          maxItems: 13
+          items: {type: object, required: [type, value], properties: {type: {type: string, example: LACTATE}, value: {type: number}}}
+        labsAt: {type: string, format: date-time, description: Sample time shared by all labs}
+        source: {type: string, maxLength: 100}
+        updateRisk: {type: boolean}
+    DeteriorationEstimate:
+      type: object
+      properties:
+        jobId: {type: integer, format: int64}
+        status: {type: string, enum: [COMPLETED, ABSTAINED, FAILED]}
+        calibratedRisk: {type: number, nullable: true, description: Probability of sepsis onset within about 6 h (doctor view only)}
+        riskBand: {type: string, enum: [low, elevated, high], nullable: true}
+        threshold: {type: number}
+        thresholdStatus: {type: string, description: Always 'pending clinical sign-off' (the alarm threshold is a reference, not a validated cut-off)}
+        completeness: {type: string, enum: [FULL, PARTIAL], nullable: true}
+        topFactors:
+          type: array
+          items: {type: object, properties: {feature: {type: string}, label: {type: string}, value: {type: number, nullable: true}, direction: {type: string}, contribution: {type: number}}}
+        missingInputs: {type: array, items: {type: string}}
+        qualityFlags: {type: array, items: {type: string}}
+        news2Lite: {type: integer, nullable: true}
+        predictionTime: {type: string}
+        modelVersion: {type: string}
+        reviewStatus: {type: string, enum: [PENDING, ACCEPTED, REJECTED]}
+        reviewComment: {type: string, nullable: true}
+        errorCode: {type: string}
+        errorMessage: {type: string}
+        retryable: {type: boolean}
     VitalInput:
       type: object
       properties:

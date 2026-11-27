@@ -37,7 +37,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 @RequestMapping("/api/v1")
 @Tag(name = "02 · Doctor — encounters")
 public class EncounterController {
-  static final Set<String> VISIT_TYPES = Set.of("EMERGENCY","FOLLOW_UP","CONSULTATION");
+  static final Set<String> VISIT_TYPES = Set.of("EMERGENCY","FOLLOW_UP","CONSULTATION","OUTPATIENT","INPATIENT");
   private static final Map<String,Set<String>> NEXT_STATUS = Map.of(
     "OPEN", Set.of("REVIEWING"),
     "REVIEWING", Set.of("OPEN","DECIDED"),
