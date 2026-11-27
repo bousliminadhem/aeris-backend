@@ -42,8 +42,19 @@ public class EvidenceStore {
     return kind + "/" + encounterId + "/" + name;
   }
 
+  /** Server-generated artifacts (model focus overlays): heatmaps/{encounterId}/{uuid}.{ext}. */
+  public String saveBytes(String kind, long encounterId, String ext, byte[] bytes) throws IOException {
+    if (!"heatmaps".equals(kind) || !ext.matches("[a-z0-9]{2,5}")) throw new IllegalArgumentException("Unsupported artifact");
+    Path dir = root.resolve(kind).resolve(String.valueOf(encounterId)).normalize();
+    if (!dir.startsWith(root)) throw new IllegalStateException("Storage path escaped the base directory");
+    Files.createDirectories(dir);
+    String name = UUID.randomUUID() + "." + ext;
+    Files.write(dir.resolve(name), bytes);
+    return kind + "/" + encounterId + "/" + name;
+  }
+
   public Path resolve(String fileRef) {
-    if (fileRef == null || !fileRef.matches("(imaging|audio)/[0-9]+/[a-f0-9-]{36}\\.[a-z0-9]{2,5}")) return null;
+    if (fileRef == null || !fileRef.matches("(imaging|audio|heatmaps)/[0-9]+/[a-f0-9-]{36}\\.[a-z0-9]{2,5}")) return null;
     Path target = root.resolve(fileRef).normalize();
     if (!target.startsWith(root)) return null;
     return target;

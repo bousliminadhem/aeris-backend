@@ -19,6 +19,7 @@ import static ai.aeris.api.common.ApiErrors.*;
 import ai.aeris.api.repository.CareRepository;
 import ai.aeris.api.repository.EvidenceStore;
 import ai.aeris.api.service.AudioAnalysisService;
+import ai.aeris.api.service.ImagingAnalysisService;
 import ai.aeris.api.dto.EvidenceDtos.AttachResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -37,16 +38,19 @@ public class EvidenceController {
   private final long imagingMaxBytes;
   private final long audioMaxBytes;
   private final AudioAnalysisService analysis;
-  EvidenceController(CareRepository care, EvidenceStore store, AudioAnalysisService analysis,
+  private final ImagingAnalysisService imagingAnalysis;
+  EvidenceController(CareRepository care, EvidenceStore store, AudioAnalysisService analysis, ImagingAnalysisService imagingAnalysis,
       @Value("${aeris.media.imaging-max-bytes:26214400}") long imagingMax,
       @Value("${aeris.media.audio-max-bytes:15728640}") long audioMax) {
     this.care = care;
     this.store = store;
     this.analysis = analysis;
+    this.imagingAnalysis = imagingAnalysis;
     this.imagingMaxBytes = imagingMax;
     this.audioMaxBytes = audioMax;
   }
-  @Operation(summary = "Attach chest imaging", description = "multipart/form-data; JPEG, PNG or DICOM up to 25 MB. Stored privately and audited.")
+  @Operation(summary = "Attach chest imaging", description = "multipart/form-data; JPEG, PNG or DICOM up to 25 MB. Stored privately and audited. "
+    + "Frontal PNG/JPEG studies are queued for the chest X-ray model after the upload commits; DICOM and LATERAL studies are stored but not analysed.")
   @PostMapping(value="/doctor/me/encounters/{id}/imaging", consumes=MediaType.MULTIPART_FORM_DATA_VALUE) @Transactional
   AttachResponse uploadImaging(@PathVariable long id, @RequestPart("file") MultipartFile file,
       @RequestParam(required=false) String viewPosition, @RequestParam(required=false) String acquiredAt,
@@ -110,6 +114,8 @@ public class EvidenceController {
       safeName(file), contentType, file.getSize(), fileRef);
     care.event(encounterId, actor, "IMAGING_ATTACHED", "Chest imaging attached", Json.write(Map.of("imagingId", studyId)));
     care.audit(actor, "IMAGING_ATTACHED", "imaging_study", studyId);
+    // Frontal PNG/JPEG only; the job starts after this transaction commits, never inside the request.
+    imagingAnalysis.enqueue(studyId, actor);
     return new AttachResponse(studyId, "ATTACHED", contentType, safeName(file), file.getSize());
   }
 
