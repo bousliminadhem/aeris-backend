@@ -19,6 +19,7 @@ public final class VitalRules {
     "TEMPERATURE", new double[]{30,45,3},
     "BP_SYSTOLIC", new double[]{40,260,4},
     "BP_DIASTOLIC", new double[]{25,180,4},
+    "MAP", new double[]{30,200,4},
     "WEIGHT", new double[]{20,400,5});
   public static final Map<Integer,String> UNIT_LABEL = Map.of(1,"%",2,"bpm",3,"C",4,"mmHg",5,"kg");
 
