@@ -68,6 +68,7 @@ public class AudioAnalysisService {
   private final String token;
   private final int timeoutSeconds;
   private final boolean enabled;
+  private final boolean simulationEnabled;
   private final long[] backoffMs;
   private final boolean recoverOnStart;
   private final String ffmpeg;
@@ -92,7 +93,8 @@ public class AudioAnalysisService {
       @Value("${aeris.audio-worker.enabled:true}") boolean enabled,
       @Value("${aeris.audio-worker.retry-backoff-ms:3000,10000,30000}") long[] backoffMs,
       @Value("${aeris.audio-worker.recover-on-start:true}") boolean recoverOnStart,
-      @Value("${aeris.audio-worker.ffmpeg:ffmpeg}") String ffmpeg) {
+      @Value("${aeris.audio-worker.ffmpeg:ffmpeg}") String ffmpeg,
+      @Value("${aeris.audio-worker.simulation.enabled:false}") boolean simulationEnabled) {
     this.db = db;
     this.store = store;
     this.tx = new TransactionTemplate(txManager);
@@ -103,6 +105,7 @@ public class AudioAnalysisService {
     this.backoffMs = backoffMs;
     this.recoverOnStart = recoverOnStart;
     this.ffmpeg = ffmpeg;
+    this.simulationEnabled = simulationEnabled;
   }
 
   // ------------------------------------------------------------------ queueing
@@ -147,6 +150,77 @@ public class AudioAnalysisService {
     Long job = enqueue(audioId, actor);
     if (job == null) throw new IllegalStateException("Voice recordings are not analysed");
     return job;
+  }
+
+  /** Store a synthetic lung-sound fixture against an existing auscultation recording; never calls the worker. */
+  public Map<String,Object> simulate(long encounterId, long audioId, long actor, String preset) {
+    if (!simulationEnabled) throw new org.springframework.web.server.ResponseStatusException(
+        org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE, "Lung-sound simulation is disabled");
+    if (!Set.of("WHEEZES", "CRACKLES", "CLEAR").contains(preset)) throw new org.springframework.web.server.ResponseStatusException(
+        org.springframework.http.HttpStatus.BAD_REQUEST, "Unsupported lung-sound demo preset");
+    return tx.execute(status -> {
+      Map<String,Object> audio = db.queryForMap("select id,encounter_id,kind,device from audio_recording where id=? and encounter_id=? for update", audioId, encounterId);
+      if (!"AUSCULTATION".equals(audio.get("kind"))) throw new org.springframework.web.server.ResponseStatusException(
+          org.springframework.http.HttpStatus.CONFLICT, "Only lung-sound recordings can use this demo");
+      List<Map<String,Object>> existing = db.queryForList("select id,status from ai_job where feature_key=? and subject_type=? and subject_id=? order by id desc limit 1", FEATURE, SUBJECT, audioId);
+      if (!existing.isEmpty() && !"FAILED".equals(existing.get(0).get("status"))) throw new org.springframework.web.server.ResponseStatusException(
+          org.springframework.http.HttpStatus.CONFLICT, "An analysis already exists for this recording");
+      Long organizationId = db.queryForObject("select organization_id from app_user where id=?", Long.class, actor);
+      Long authorized = db.queryForObject("select count(*) from encounter where id=? and doctor_id=? and organization_id=?", Long.class, encounterId, actor, organizationId);
+      if (authorized == null || authorized == 0) throw new org.springframework.web.server.ResponseStatusException(
+          org.springframework.http.HttpStatus.NOT_FOUND, "Recording not found");
+      var key = new org.springframework.jdbc.support.GeneratedKeyHolder();
+      db.update(c -> { var s = c.prepareStatement("insert into ai_job(encounter_id,feature_key,subject_type,subject_id,requested_by,status,model_version,completed_at) values(?,?,?,?,?,'COMPLETED','SIMULATED-AUDIO-v1',UTC_TIMESTAMP(6))", java.sql.Statement.RETURN_GENERATED_KEYS);
+        s.setLong(1, encounterId); s.setString(2, FEATURE); s.setString(3, SUBJECT); s.setLong(4, audioId); s.setLong(5, actor); return s; }, key);
+      long jobId = key.getKey().longValue();
+      boolean wheezes = "WHEEZES".equals(preset), crackles = "CRACKLES".equals(preset);
+      Map<String,Object> summary = Map.of("wheezes_present", wheezes, "crackles_present", crackles,
+          "low_confidence_outputs", List.of(), "segments", List.of());
+      Map<String,Object> result = new LinkedHashMap<>(); result.put("status", "COMPLETED"); result.put("job_id", String.valueOf(jobId));
+      result.put("provenance", Map.of("model_version", "SIMULATED-AUDIO-v1")); result.put("recording_summary", summary);
+      result.put("device", audio.get("device")); result.put("device_validated", false); result.put("segments", List.of());
+      result.put("quality", Map.of("duration_s", 0)); result.put("intended_use", "Interface and assistant-citation demo only; not for clinical use.");
+      result.put("simulated", true); result.put("simulation_preset", preset);
+      Map<String,Object> refs = Map.of("audio_recording_id", audioId, "simulated", true, "simulation_preset", preset);
+      String body = Json.write(result);
+      db.update("insert into ai_result(job_id,source_refs,result_json) values(?,?,?)", jobId, Json.write(refs), body);
+      db.update("update audio_recording set status='READY' where id=?", audioId);
+      Map<String,Object> detail = Map.of("audioId", audioId, "jobId", jobId, "simulated", true, "preset", preset);
+      event(encounterId, actor, "AUDIO_ANALYZED", "Synthetic lung-sound demo result", Json.write(detail)); audit(actor, "AUDIO_SIMULATED", jobId, detail);
+      return Map.of("jobId", jobId, "status", "COMPLETED", "modelVersion", "SIMULATED-AUDIO-v1", "simulated", true);
+    });
+  }
+
+  /** Create a synthetic result directly for an encounter, without requiring or reading an audio file. */
+  public Map<String,Object> simulateEncounter(long encounterId, long actor, String preset) {
+    if (!simulationEnabled) throw new org.springframework.web.server.ResponseStatusException(
+        org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE, "Lung-sound simulation is disabled");
+    if (!Set.of("WHEEZES", "CRACKLES", "CLEAR").contains(preset)) throw new org.springframework.web.server.ResponseStatusException(
+        org.springframework.http.HttpStatus.BAD_REQUEST, "Unsupported lung-sound demo preset");
+    return tx.execute(status -> {
+      Long organizationId = db.queryForObject("select organization_id from app_user where id=?", Long.class, actor);
+      Long authorized = db.queryForObject("select count(*) from encounter where id=? and doctor_id=? and organization_id=?", Long.class, encounterId, actor, organizationId);
+      if (authorized == null || authorized == 0) throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.NOT_FOUND, "Encounter not found");
+      Map<String,Object> result = audioDemoResult(preset, null);
+      var key = new org.springframework.jdbc.support.GeneratedKeyHolder();
+      db.update(c -> { var s = c.prepareStatement("insert into ai_job(encounter_id,feature_key,subject_type,subject_id,requested_by,status,model_version,completed_at) values(?,?,?,?,?,'COMPLETED','SIMULATED-AUDIO-v1',UTC_TIMESTAMP(6))", java.sql.Statement.RETURN_GENERATED_KEYS);
+        s.setLong(1, encounterId); s.setString(2, FEATURE); s.setString(3, "encounter_demo"); s.setLong(4, encounterId); s.setLong(5, actor); return s; }, key);
+      long jobId = key.getKey().longValue(); result.put("job_id", String.valueOf(jobId));
+      db.update("insert into ai_result(job_id,source_refs,result_json) values(?,?,?)", jobId, Json.write(Map.of("simulated", true, "simulation_preset", preset)), Json.write(result));
+      Map<String,Object> detail = Map.of("jobId", jobId, "simulated", true, "preset", preset);
+      event(encounterId, actor, "AUDIO_ANALYZED", "Synthetic lung-sound demo result", Json.write(detail)); audit(actor, "AUDIO_SIMULATED", jobId, detail);
+      return Map.of("jobId", jobId, "status", "COMPLETED", "modelVersion", "SIMULATED-AUDIO-v1", "simulated", true);
+    });
+  }
+
+  private Map<String,Object> audioDemoResult(String preset, Object device) {
+    boolean wheezes = "WHEEZES".equals(preset), crackles = "CRACKLES".equals(preset);
+    Map<String,Object> summary = Map.of("wheezes_present", wheezes, "crackles_present", crackles, "low_confidence_outputs", List.of(), "segments", List.of());
+    Map<String,Object> result = new LinkedHashMap<>(); result.put("status", "COMPLETED");
+    result.put("provenance", Map.of("model_version", "SIMULATED-AUDIO-v1")); result.put("recording_summary", summary);
+    result.put("device", device); result.put("device_validated", false); result.put("segments", List.of());
+    result.put("quality", Map.of("duration_s", 0)); result.put("intended_use", "Interface and assistant-citation demo only; not for clinical use.");
+    result.put("simulated", true); result.put("simulation_preset", preset); return result;
   }
 
   private void submitAfterCommit(long jobId) {
@@ -217,7 +291,8 @@ public class AudioAnalysisService {
     int claimed = db.update("update ai_job set status='PROCESSING', started_at=UTC_TIMESTAMP(6) where id=? and status='QUEUED'", jobId);
     if (claimed == 0) return;
     Map<String,Object> job = db.queryForMap(
-      "select j.id,j.encounter_id,j.subject_id,j.requested_by,a.content_type,a.file_ref,a.device from ai_job j join audio_recording a on a.id=j.subject_id where j.id=?", jobId);
+      "select j.id,j.encounter_id,j.subject_id,j.subject_type,j.requested_by,a.content_type,a.file_ref,a.device from ai_job j left join audio_recording a on a.id=j.subject_id where j.id=?", jobId);
+    if ("encounter_demo".equals(job.get("subject_type"))) { fail(job, "INVALID_SUBJECT", "Synthetic encounter-level audio jobs are not processed by the worker."); return; }
     long audioId = ((Number) job.get("subject_id")).longValue();
     if (!enabled) { fail(job, "WORKER_UNAVAILABLE", "Audio analysis is turned off on this server."); return; }
     Path wav = null;
@@ -461,12 +536,13 @@ public class AudioAnalysisService {
    */
   public Map<Long,Map<String,Object>> analysesFor(long encounterId, boolean full) {
     List<Map<String,Object>> rows = db.queryForList(
-      "select j.id,j.subject_id,j.status,j.model_version,j.error_code,j.error_message,"
+      "select j.id,j.subject_id,j.subject_type,j.status,j.model_version,j.error_code,j.error_message,"
       + "date_format(j.requested_at,'%Y-%m-%dT%TZ') as requested_at,date_format(j.completed_at,'%Y-%m-%dT%TZ') as completed_at,"
       + "r.result_json from ai_job j left join ai_result r on r.job_id=j.id "
-      + "where j.encounter_id=? and j.feature_key=? and j.subject_type=? order by j.id desc", encounterId, FEATURE, SUBJECT);
+      + "where j.encounter_id=? and j.feature_key=? and j.subject_type in (?, 'encounter_demo') order by j.id desc", encounterId, FEATURE, SUBJECT);
     Map<Long,Map<String,Object>> out = new LinkedHashMap<>();
     for (Map<String,Object> row : rows) {
+      if (row.get("subject_id") == null) { out.put(-((Number) row.get("id")).longValue(), view(row, full)); continue; }
       long audioId = ((Number) row.get("subject_id")).longValue();
       if (out.containsKey(audioId)) continue;
       out.put(audioId, view(row, full));
@@ -489,6 +565,11 @@ public class AudioAnalysisService {
       try { result = MAPPER.readValue(String.valueOf(row.get("result_json")), Map.class); } catch (Exception ignored) { }
     }
     v.put("summaryText", AudioFindingsText.sentence(String.valueOf(row.get("status")), result, String.valueOf(row.get("error_code"))));
+    if ("encounter_demo".equals(row.get("subject_type"))) v.put("encounterLevel", true);
+    if (result != null && Boolean.TRUE.equals(result.get("simulated"))) {
+      v.put("simulated", true); v.put("simulationPreset", result.get("simulation_preset"));
+      v.put("simulationNotice", "Synthetic demo finding; no lung-sound model ran.");
+    }
     if (full && result != null) {
       v.put("device", result.get("device"));
       v.put("deviceValidated", result.get("device_validated"));

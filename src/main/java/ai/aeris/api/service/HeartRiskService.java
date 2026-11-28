@@ -65,6 +65,7 @@ public class HeartRiskService {
   private final String token;
   private final int timeoutSeconds;
   private final boolean enabled;
+  private final boolean simulationEnabled;
   private final String manifestPath;
   private final HttpClient http;
 
@@ -73,13 +74,15 @@ public class HeartRiskService {
       @Value("${aeris.heart-worker.token:}") String token,
       @Value("${aeris.heart-worker.timeout-seconds:5}") int timeoutSeconds,
       @Value("${aeris.heart-worker.enabled:true}") boolean enabled,
-      @Value("${aeris.heart-worker.manifest:}") String manifestPath) {
+      @Value("${aeris.heart-worker.manifest:}") String manifestPath,
+      @Value("${aeris.heart-worker.simulation.enabled:false}") boolean simulationEnabled) {
     this.db = db;
     this.tx = new TransactionTemplate(txManager);
     this.url = url.replaceAll("/+$", "");
     this.token = token == null ? "" : token.trim();
     this.timeoutSeconds = timeoutSeconds;
     this.enabled = enabled;
+    this.simulationEnabled = simulationEnabled;
     this.manifestPath = manifestPath == null ? "" : manifestPath.trim();
     this.http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(Math.min(timeoutSeconds, 3))).build();
   }
@@ -142,6 +145,56 @@ public class HeartRiskService {
     } catch (RuntimeException e) {
       log.warn("Heart-risk job {} failed unexpectedly", jobId, e);
       fail(jobId, actor, sent, new Failure("INTERNAL_ERROR", "The estimate could not be completed.", true));
+    }
+    return byJob(jobId, true);
+  }
+
+  /** Stores an explicitly synthetic assessment fixture; never calls the risk worker. */
+  public Map<String,Object> simulate(long encounterId, long actor, String preset) {
+    if (!simulationEnabled) throw new org.springframework.web.server.ResponseStatusException(
+        org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE, "Cardiac-risk simulation is disabled");
+    if (!"ELEVATED".equals(preset) && !"LOWER".equals(preset)) {
+      throw new org.springframework.web.server.ResponseStatusException(
+          org.springframework.http.HttpStatus.BAD_REQUEST, "Unsupported cardiac-risk demo preset");
+    }
+    Map<String,Object> inputs = new LinkedHashMap<>();
+    inputs.put("age", "ELEVATED".equals(preset) ? 58 : 44);
+    inputs.put("sex", "ELEVATED".equals(preset) ? "male" : "female");
+    inputs.put("chest_pain_type", "ELEVATED".equals(preset) ? "asymptomatic" : "atypical_angina");
+    inputs.put("resting_bp_mmhg", "ELEVATED".equals(preset) ? 150 : 118);
+    inputs.put("cholesterol_mg_dl", "ELEVATED".equals(preset) ? 270 : 175);
+    inputs.put("fasting_blood_sugar_over_120", "ELEVATED".equals(preset));
+    inputs.put("resting_ecg", "ELEVATED".equals(preset) ? "st_t_abnormality" : "normal");
+    inputs.put("max_heart_rate_bpm", "ELEVATED".equals(preset) ? 125 : 170);
+    inputs.put("st_depression_mm", "ELEVATED".equals(preset) ? 2.0 : 0.2);
+    inputs.put("st_slope", "ELEVATED".equals(preset) ? "flat" : "upsloping");
+    inputs.put("exercise_angina", "ELEVATED".equals(preset));
+
+    long jobId = insertJob(encounterId, actor);
+    Map<String,Object> result = new LinkedHashMap<>();
+    result.put("job_id", String.valueOf(jobId));
+    result.put("model_version", "SIMULATED-HEART-RISK-v1");
+    result.put("status", "COMPLETED");
+    result.put("profile", "ELEVATED".equals(preset) ? "clinic" : "intake");
+    result.put("profile_reason", "Synthetic demo preset; no model profile was selected.");
+    result.put("probability", "ELEVATED".equals(preset) ? 0.68 : 0.12);
+    result.put("thresholds", Map.of("screening", 0.20, "confirmatory", 0.45, "status", "synthetic demo values only"));
+    result.put("above_screening_threshold", "ELEVATED".equals(preset));
+    result.put("above_confirmatory_threshold", "ELEVATED".equals(preset));
+    result.put("abstain_reasons", List.of());
+    result.put("imputed_inputs", List.of());
+    result.put("ignored_inputs", List.of());
+    result.put("contributions", List.of());
+    result.put("caveats", List.of("Synthetic demo data only. No cardiac risk model ran.", "This example does not describe the patient or estimate their risk."));
+    result.put("intended_use", "Interface and assistant-citation demo only; not for clinical use.");
+    result.put("created_at", Instant.now().toString());
+    result.put("latency_ms", 0);
+    result.put("simulated", true);
+    result.put("simulation_preset", preset);
+    try {
+      complete(jobId, actor, Json.write(inputs), MAPPER.writeValueAsString(result));
+    } catch (Failure | IOException e) {
+      fail(jobId, actor, Json.write(inputs), new Failure("SIMULATION_WRITE_FAILED", "The synthetic demo could not be stored.", false));
     }
     return byJob(jobId, true);
   }
@@ -302,6 +355,11 @@ public class HeartRiskService {
       v.put("retryable", failure == null ? Boolean.TRUE : failure.getOrDefault("retryable", Boolean.TRUE));
     }
     if (result != null) {
+      v.put("simulated", Boolean.TRUE.equals(result.get("simulated")));
+      if (Boolean.TRUE.equals(result.get("simulated"))) {
+        v.put("simulationNotice", "SIMULATED DEMO ONLY — no cardiac risk model ran; not patient evidence");
+        v.put("simulationPreset", result.get("simulation_preset"));
+      }
       v.put("probability", result.get("probability"));
       v.put("profile", result.get("profile"));
       v.put("thresholds", result.get("thresholds"));

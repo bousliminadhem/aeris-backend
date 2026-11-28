@@ -7,6 +7,7 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.Map;
 import java.util.Set;
+import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.http.MediaType;
@@ -86,6 +87,23 @@ public class EvidenceController {
     long job = analysis.rerun(audioId, doctor);
     care.audit(doctor, "AUDIO_ANALYSIS_RERUN", "audio_recording", audioId);
     return Map.of("jobId", job, "status", "QUEUED");
+  }
+
+  public record AudioSimulationInput(@jakarta.validation.constraints.NotBlank String preset) {}
+
+  @Operation(summary = "Create synthetic lung-sound demo findings", description = "Stores fabricated auscultation findings for assistant and interface demos; no audio model is run.")
+  @PostMapping("/doctor/me/encounters/{id}/audio/{audioId}/simulation")
+  Map<String,Object> simulateAudio(@PathVariable long id, @PathVariable long audioId, @Valid @RequestBody AudioSimulationInput input, Authentication auth) {
+    long doctor = care.actor(auth); care.assignedEncounter(id, doctor);
+    care.one("select id from audio_recording where id=? and encounter_id=?", audioId, id);
+    return analysis.simulate(id, audioId, doctor, input.preset().trim().toUpperCase(java.util.Locale.ROOT));
+  }
+
+  @Operation(summary = "Load synthetic lung-sound demo findings", description = "Creates encounter-level fabricated auscultation findings without requiring an uploaded recording or running an audio model.")
+  @PostMapping("/doctor/me/encounters/{id}/audio/simulation")
+  Map<String,Object> simulateEncounterAudio(@PathVariable long id, @Valid @RequestBody AudioSimulationInput input, Authentication auth) {
+    long doctor = care.actor(auth); care.assignedEncounter(id, doctor);
+    return analysis.simulateEncounter(id, doctor, input.preset().trim().toUpperCase(java.util.Locale.ROOT));
   }
 
   @Operation(summary = "Lung-sound model status", description = "Whether the respiratory-audio worker is ready, its model version and the number of pending jobs.")

@@ -47,6 +47,7 @@ public class ChartAssembler {
   private void attachAudioAnalyses(Map<String,Object> chart, long encounterId, boolean full) {
     var audio = (java.util.List<Map<String,Object>>) chart.get("audio");
     chart.put("audio", AudioAnalysisService.withAnalyses(audio, audioAnalysis.analysesFor(encounterId, full)));
+    if (full) chart.put("audioDemo", audioAnalysis.analysesFor(encounterId, true).values().stream().filter(a -> Boolean.TRUE.equals(a.get("encounterLevel"))).toList());
   }
 
   @SuppressWarnings("unchecked")

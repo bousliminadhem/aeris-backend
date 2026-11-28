@@ -35,6 +35,16 @@ public class HeartRiskController {
     return heartRisk.assess(id, HeartRiskService.normalise(body), doctor);
   }
 
+  public record SimulationInput(String preset) {}
+
+  @Operation(summary = "Create synthetic cardiac-risk demo assessment", description = "Demo only. Stores a fabricated tabular example; no cardiac risk model is run and no patient values are read.")
+  @PostMapping("/doctor/me/encounters/{id}/heart-risk/simulation")
+  Map<String,Object> simulate(@PathVariable long id, @RequestBody SimulationInput input, Authentication auth) {
+    long doctor = care.actor(auth);
+    care.writableEncounter(id, doctor);
+    return heartRisk.simulate(id, doctor, input == null || input.preset() == null ? "" : input.preset().trim().toUpperCase(java.util.Locale.ROOT));
+  }
+
   @Operation(summary = "Latest cardiac risk estimate", description = "The most recent assessment for an assigned encounter, with the inputs sent. 404 when none exists.")
   @GetMapping("/doctor/me/encounters/{id}/heart-risk")
   Map<String,Object> latest(@PathVariable long id, Authentication auth) {

@@ -17,7 +17,11 @@ import ai.aeris.api.repository.CareRepository;
 public class GroundedContext {
   private final CareRepository care;
   private final ChartAssembler chart;
-  public GroundedContext(CareRepository care, ChartAssembler chart) { this.care = care; this.chart = chart; }
+  private final HeartRiskService heartRisk;
+  private final AudioAnalysisService audioAnalysis;
+  public GroundedContext(CareRepository care, ChartAssembler chart, HeartRiskService heartRisk, AudioAnalysisService audioAnalysis) {
+    this.care = care; this.chart = chart; this.heartRisk = heartRisk; this.audioAnalysis = audioAnalysis;
+  }
 
   /** Doctor persona packet for one assigned encounter (or the queue digest when none). */
   public Map<String,Object> doctorPacket(long doctor, Long encounterId) {
@@ -67,13 +71,111 @@ public class GroundedContext {
     List<Map<String,Object>> notes = (List<Map<String,Object>>) full.get("notes");
     if (!notes.isEmpty()) { StringBuilder t = new StringBuilder(); for (Map<String,Object> n : notes) t.append("[").append(n.get("author")).append(" ").append(n.get("created_at")).append("]: ").append(n.get("body")).append(" | "); packet.put("notesText",t.toString()); citations.add(Map.of("id","S"+vIndex,"label","Clinician notes","detail",notes.size()+" notes")); vIndex++; }
     List<Map<String,Object>> imaging = (List<Map<String,Object>>) full.get("imaging");
-    if (!imaging.isEmpty()) packet.put("imagingMeta",imaging);
+    if (!imaging.isEmpty()) {
+      List<Map<String,Object>> imagingEvidence = new ArrayList<>();
+      for (Map<String,Object> study : imaging) {
+        Map<String,Object> analysis = study.get("analysis") instanceof Map<?,?> raw ? (Map<String,Object>) raw : null;
+        LinkedHashMap<String,Object> entry = new LinkedHashMap<>();
+        entry.put("studyId", study.get("id")); entry.put("viewPosition", study.get("view_position"));
+        entry.put("analysisStatus", analysis == null ? "NOT_AVAILABLE" : analysis.get("status"));
+        if (analysis != null) {
+          entry.put("summaryText", analysis.get("summaryText")); entry.put("flagged", analysis.get("flagged"));
+          entry.put("findings", analysis.get("findings")); entry.put("modelVersion", analysis.get("modelVersion"));
+          entry.put("simulated", Boolean.TRUE.equals(analysis.get("simulated")));
+          entry.put("simulationNotice", analysis.get("simulationNotice"));
+        }
+        imagingEvidence.add(entry);
+        if (analysis != null && "COMPLETED".equals(analysis.get("status"))) {
+          String id = "S" + (citations.size() + 2);
+          citations.add(Map.of("id", id,
+              "label", Boolean.TRUE.equals(analysis.get("simulated")) ? "SIMULATED CXR demo findings" : "CXR analysis",
+              "detail", imagingCitationDetail(analysis)));
+          entry.put("citationId", id);
+        }
+      }
+      packet.put("imagingEvidence",imagingEvidence);
+    }
     List<Map<String,Object>> audio = (List<Map<String,Object>>) full.get("audio");
-    if (!audio.isEmpty()) packet.put("audioMeta",audio);
-    packet.put("aiResultsStatus","No trained-model outputs are connected in this prototype. Do not invent findings, probabilities, heatmaps, or risk scores.");
+    Map<Long,Map<String,Object>> audioAnalyses = audioAnalysis.analysesFor(encounterId, true);
+    if (!audio.isEmpty() || audioAnalyses.values().stream().anyMatch(a -> Boolean.TRUE.equals(a.get("encounterLevel")))) {
+      List<Map<String,Object>> audioEvidence = new ArrayList<>();
+      for (Map<String,Object> recording : audio) {
+        Map<String,Object> analysis = recording.get("analysis") instanceof Map<?,?> raw ? (Map<String,Object>) raw : null;
+        LinkedHashMap<String,Object> entry = new LinkedHashMap<>();
+        entry.put("recordingId", recording.get("id")); entry.put("bodyLocation", recording.get("body_location"));
+        entry.put("recordedAt", recording.get("recorded_at"));
+        entry.put("analysisStatus", analysis == null ? "NOT_AVAILABLE" : analysis.get("status"));
+        if (analysis != null) {
+          entry.put("summaryText", analysis.get("summaryText")); entry.put("summary", analysis.get("summary"));
+          entry.put("segments", analysis.get("segments")); entry.put("modelVersion", analysis.get("modelVersion"));
+          entry.put("device", analysis.get("device")); entry.put("quality", analysis.get("quality"));
+          entry.put("simulated", Boolean.TRUE.equals(analysis.get("simulated")));
+          entry.put("simulationNotice", analysis.get("simulationNotice")); entry.put("simulationPreset", analysis.get("simulationPreset"));
+        }
+        audioEvidence.add(entry);
+        if (analysis != null && "COMPLETED".equals(analysis.get("status"))) {
+          String citationId = "S" + (citations.size() + 2); boolean simulated = Boolean.TRUE.equals(analysis.get("simulated"));
+          citations.add(Map.of("id", citationId, "label", simulated ? "SIMULATED lung-sound demo findings" : "Lung-sound analysis",
+              "detail", String.valueOf(analysis.get("summaryText")) + (simulated ? " Synthetic example; no audio model ran." : "")));
+          entry.put("citationId", citationId);
+        }
+      }
+      for (Map<String,Object> analysis : audioAnalyses.values()) {
+        if (!Boolean.TRUE.equals(analysis.get("encounterLevel"))) continue;
+        LinkedHashMap<String,Object> entry = new LinkedHashMap<>(); entry.put("recordingId", null);
+        entry.put("analysisStatus", analysis.get("status")); entry.put("summaryText", analysis.get("summaryText"));
+        entry.put("summary", analysis.get("summary")); entry.put("modelVersion", analysis.get("modelVersion"));
+        entry.put("device", analysis.get("device")); entry.put("quality", analysis.get("quality"));
+        entry.put("simulated", Boolean.TRUE.equals(analysis.get("simulated")));
+        entry.put("simulationNotice", analysis.get("simulationNotice")); entry.put("simulationPreset", analysis.get("simulationPreset"));
+        String citationId = "S" + (citations.size() + 2);
+        citations.add(Map.of("id", citationId, "label", "SIMULATED lung-sound demo findings",
+            "detail", String.valueOf(analysis.get("summaryText")) + " Synthetic example; no audio model ran."));
+        entry.put("citationId", citationId); audioEvidence.add(entry);
+      }
+      packet.put("audioEvidence", audioEvidence);
+    }
+    packet.put("aiResultsStatus", imaging.stream().anyMatch(i -> i.get("analysis") instanceof Map<?,?> a && "COMPLETED".equals(a.get("status")))
+        ? "Use only the listed imaging evidence; SIMULATED results are demo fixtures, not image interpretations. Do not invent findings, probabilities, heatmaps, or risk scores."
+        : "No imaging analysis result is available. Do not invent findings, probabilities, heatmaps, or risk scores.");
+    packet.put("lungSoundResultsStatus", audio.isEmpty() && audioAnalyses.values().stream().noneMatch(a -> Boolean.TRUE.equals(a.get("encounterLevel")))
+        ? "No lung-sound recording or analysis result is attached to this encounter. Do not infer findings."
+        : "Use only completed audioEvidence entries. Simulated entries are synthetic examples, not recordings or patient findings.");
+    Map<String,Object> cardiacAssessment = heartRisk.latest(encounterId, true);
+    if (cardiacAssessment != null) {
+      LinkedHashMap<String,Object> evidence = new LinkedHashMap<>(cardiacAssessment);
+      packet.put("cardiacRiskAssessment", evidence);
+      if ("COMPLETED".equals(cardiacAssessment.get("status"))) {
+        String citationId = "S" + (citations.size() + 2);
+        boolean simulated = Boolean.TRUE.equals(cardiacAssessment.get("simulated"));
+        String detail = (simulated ? "Synthetic cardiac-risk demo assessment; " : "Cardiac-risk assessment; ")
+            + "status " + cardiacAssessment.get("status") + ", profile " + cardiacAssessment.get("profile")
+            + ", score " + cardiacAssessment.get("probability")
+            + (simulated ? "; no model ran; values are hypothetical demo data" : "");
+        citations.add(Map.of("id", citationId,
+            "label", simulated ? "SIMULATED cardiac-risk demo" : "Cardiac-risk assessment",
+            "detail", detail));
+        evidence.put("citationId", citationId);
+      }
+    }
     packet.put("citationIds",new ArrayList<>(citations.stream().map(c -> c.get("id")).toList()));
     packet.put("citations",citations);
     return packet;
+  }
+
+  private String imagingCitationDetail(Map<String,Object> analysis) {
+    StringBuilder detail = new StringBuilder(String.valueOf(analysis.get("summaryText")));
+    Object rawFindings = analysis.get("findings");
+    if (rawFindings instanceof List<?> findings) {
+      for (Object raw : findings) {
+        if (!(raw instanceof Map<?,?> finding)) continue;
+        detail.append("; ").append(finding.get("name")).append(": ").append(finding.get("label"));
+        Object probability = finding.get("probability");
+        if (probability instanceof Number n) detail.append(" (").append(Math.round(n.doubleValue() * 100)).append("%)");
+      }
+    }
+    if (Boolean.TRUE.equals(analysis.get("simulated"))) detail.append(" — synthetic demo values; not image evidence");
+    return detail.toString();
   }
 
   /** Longitudinal mini-packet for fiche narratives (context entries + measurements + encounter history). */

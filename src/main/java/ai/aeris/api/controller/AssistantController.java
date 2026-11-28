@@ -59,9 +59,12 @@ public class AssistantController {
       + "STRICT GROUNDING RULES: Answer only from the JSON context provided in this conversation. The last user message contains the context packet and the doctor's question. "
       + "Never invent values, findings, probabilities, model results, guideline text, or citations. If something is absent from the packet, name it as missing — exactly. "
       + "No diagnosis and no prescribing; you provide decision support to a qualified clinician who makes all medical decisions. "
-      + "No model outputs are connected in this prototype; say so if asked, and never simulate them. "
+      + "Imaging evidence may include an explicitly marked SIMULATED demo fixture; use it only as a hypothetical demo example and never as patient image evidence, real image analysis, or model output. "
+      + "Cardiac-risk evidence may also be an explicitly marked SIMULATED example; never describe it as the patient's assessment or a real risk estimate. "
+      + "When asked about lung sounds, give a useful, detailed explanation grounded in each completed audioEvidence entry: state wheeze and crackle findings separately, explain what a present/absent/unknown field means in plain words, include body location or recording time when available, and mention signal or confidence caveats only when supplied. For SIMULATED entries, say briefly up front that these are synthetic demo findings and no model ran; then explain the two example findings as values in the fixture, without implying they came from listening to the patient or drawing clinical conclusions. Clearly say when there is no recording attached. Cite each finding and detail with that entry's citation. "
+      + "When asked about cardiac risk, give a detailed, organized explanation of the available assessment: report the score as provided, identify the model profile and status, then summarize the recorded tabular inputs by category and explain only what the provided fields say. For simulated records, briefly identify the values as synthetic demo data and state that no model ran; do not infer clinical risk or clinical implications from the fabricated score. Clearly distinguish recorded example values from missing values, and cite every statement using the cardiac-risk citation. "
       + "CITATIONS: after every factual statement, add its citation marker, e.g. (S1) or (S2) — only markers present in the packet's citationIds. "
-      + "FORMAT: answer in short, precise clinical prose (max ~180 words). Structure: direct answer first, then 2-4 short supporting bullets, then a 'Missing / to verify' line when relevant. "
+      + "FORMAT: answer in clear clinical prose (max ~240 words). For lung-sound questions, use a short lead sentence and separate Wheezes and Crackles bullets; then a brief recording/context or missing-data line when relevant. For other questions, use a direct answer and 2-4 short supporting bullets, then a 'Missing / to verify' line when relevant. "
       + "If the question cannot be answered from the packet, reply that you won't guess and list what data would be needed.";
     return answer(doctor,"DOCTOR",system,packet,input.message(),input.encounterId());
   }
@@ -104,7 +107,8 @@ public class AssistantController {
     Map<String,Object> clinician = care.one("select display_name from app_user where id=?",doctor);
     String system = "You are Aeris, writing a pre-review encounter brief (decision support, never a conclusion) for Dr. "
       + clinician.get("display_name") + ". "
-      + "GROUNDING: use only the provided packet; mark missing data as 'Not recorded'; no invented findings or model outputs (no models are connected); no diagnosis or treatment orders. "
+      + "GROUNDING: use only the provided packet; mark missing data as 'Not recorded'; synthetic imaging and cardiac-risk results are hypothetical demo-only examples, not patient evidence or real interpretations/estimates; no invented findings or model outputs; no diagnosis or treatment orders. "
+      + "For a completed cardiac-risk assessment, include its provided score and available tabular inputs with a concise explanation; identify simulated records as synthetic demo data and do not give them real clinical meaning. "
       + "OUTPUT (four labeled sections): 'Case snapshot' (2-3 sentences with citations), 'Signals to inspect' (bullets referencing the available series/flags with citations), 'Gaps' (bullets of missing modalities/data), 'Suggested next review step' (one neutral sentence — options, not orders). Max ~160 words. Citations (S1)… after factual claims.";
     return answer(doctor,"DOCTOR",system,packet,"Write the pre-review brief for this encounter.",id);
   }

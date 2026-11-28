@@ -88,6 +88,22 @@ The nurse view gets status and `summaryText` only.
 | `CxrWorkerLiveTests` | running worker + `AERIS_CXR_WORKER_LIVE_URL`, `AERIS_CXR_WORKER_TOKEN`, `AERIS_CXR_LIVE_IMAGE` | Spring's client against the real model: predict, parse, download overlays, abstain |
 | `ImagingAnalysisTests` | dev MySQL, like the other API tests | upload → queue → result → chart → overlay stream; abstain; worker down then re-run; LATERAL never sent |
 
+## 5.1 Synthetic assistant demo (no CXR model required)
+
+The clinician encounter imaging panel can load one of three **synthetic fixtures** when the worker has no result (or its latest job failed): `PNEUMONIA`, `PNEUMOTHORAX`, or `CLEAR`. These fixtures are never computed from the uploaded image. They are stored as immutable `ai_result` rows under model version `SIMULATED-CXR-v1`, carry `simulated: true`, and are added to the assistant context with a `SIMULATED CXR demo findings` citation. The chart shows a visible notice and does not present simulated rows as model output.
+
+This endpoint is disabled by default. For a local demo without model weights, set `AERIS_CXR_SIMULATION_ENABLED=true` and `AERIS_CXR_WORKER_ENABLED=false`, then restart the backend. The worker-off setting lets queued analyses fail promptly; use the doctor Imaging tab's demo controls on the failed study, or call:
+
+```http
+POST /api/v1/doctor/me/encounters/{encounterId}/imaging/{imagingId}/simulation
+Authorization: Bearer <doctor token>
+Content-Type: application/json
+
+{"preset":"PNEUMONIA"}
+```
+
+Only a doctor assigned to the encounter can create a fixture. A study with a pending or completed result cannot be overwritten. Keep this flag off in deployed environments; simulated examples are for interface and citation-flow demos only.
+
 ## 6. Performance (NIH official test, evaluated once)
 - **Macro AUROC:** 0.755 (95 % CI 0.745–0.765). The 0.80 target was not met.
 - **Per finding:** pneumonia 0.68, pneumothorax 0.81, atelectasis 0.74, consolidation 0.73, edema 0.83.

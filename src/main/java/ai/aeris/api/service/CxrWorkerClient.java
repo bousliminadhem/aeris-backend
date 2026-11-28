@@ -17,7 +17,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 /**
- * HTTP client for the chest X-ray worker (FastAPI, {@code computer_vision} repo, port 8014).
+ * HTTP client for the chest X-ray worker (FastAPI, {@code computer_vision} repo, port 8016).
  *
  * <p>Holds no state about jobs and never touches the database, so it can be tested
  * against a stub or the real worker without MySQL. Conventions are the platform's
@@ -50,7 +50,7 @@ public class CxrWorkerClient {
   private final int timeoutSeconds;
   private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
 
-  public CxrWorkerClient(@Value("${aeris.cxr-worker.url:http://localhost:8014}") String url,
+  public CxrWorkerClient(@Value("${aeris.cxr-worker.url:http://localhost:8016}") String url,
       @Value("${aeris.cxr-worker.token:}") String token,
       @Value("${aeris.cxr-worker.timeout-seconds:60}") int timeoutSeconds) {
     this.url = url.replaceAll("/+$", "");

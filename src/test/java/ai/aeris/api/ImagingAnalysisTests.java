@@ -198,4 +198,5 @@ class ImagingAnalysisTests {
     ResponseEntity<String> rerun = rest.exchange("/api/v1/doctor/me/encounters/" + enc + "/imaging/" + lateral + "/analysis", HttpMethod.POST, new HttpEntity<>(bearer(doc)), String.class);
     assertEquals(HttpStatus.CONFLICT, rerun.getStatusCode());
   }
+
 }

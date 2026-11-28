@@ -73,7 +73,9 @@ public class LlmService {
       payload.put("messages", messages);
       payload.put("temperature", TEMPERATURE);
       payload.put("max_tokens", MAX_TOKENS);
-      payload.put("reasoning_effort", "none");
+      if (model != null && (model.contains("2.5-flash") && !model.contains("lite"))) {
+        payload.put("reasoning_effort", "none");
+      }
       log.info("Sending LLM request to {} with model '{}'", url, model);
       HttpRequest request = HttpRequest.newBuilder()
         .uri(URI.create(url))

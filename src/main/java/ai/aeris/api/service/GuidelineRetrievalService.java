@@ -163,7 +163,7 @@ public class GuidelineRetrievalService {
           .header("X-Aeris-Worker-Token", token)
           .header("Authorization", "Bearer " + token)
           .POST(HttpRequest.BodyPublishers.ofString(json, java.nio.charset.StandardCharsets.UTF_8));
-      log.info("Querying NLP worker /rag/search at {} with body: {}", url, json);
+      log.info("Querying NLP worker /rag/search at {} (query length={} chars, topK={})", url, query.length(), topK);
       HttpResponse<String> response = http.send(req.build(), HttpResponse.BodyHandlers.ofString());
       if (response.statusCode() != 200) {
         log.warn("NLP worker /rag/search returned HTTP {}: {}", response.statusCode(), response.body());

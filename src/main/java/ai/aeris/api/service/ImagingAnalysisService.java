@@ -31,7 +31,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * Chest X-ray analysis through the CXR worker (FastAPI, port 8014; model
+ * Chest X-ray analysis through the CXR worker (FastAPI, port 8016; model
  * {@code aeris-cxr-m1-densenet121-ens3}, evaluated once on the NIH official test, macro AUROC 0.755).
  *
  * <p>Same lifecycle as {@link AudioAnalysisService}: a job is queued inside the upload
@@ -58,6 +58,7 @@ public class ImagingAnalysisService {
   private final TransactionTemplate tx;
   private final CxrWorkerClient worker;
   private final boolean enabled;
+  private final boolean simulationEnabled;
   private final long[] backoffMs;
   private final int timeoutSeconds;
   private final boolean recoverOnStart;
@@ -77,12 +78,14 @@ public class ImagingAnalysisService {
       @Value("${aeris.cxr-worker.enabled:true}") boolean enabled,
       @Value("${aeris.cxr-worker.retry-backoff-ms:3000,10000,30000}") long[] backoffMs,
       @Value("${aeris.cxr-worker.timeout-seconds:60}") int timeoutSeconds,
-      @Value("${aeris.cxr-worker.recover-on-start:true}") boolean recoverOnStart) {
+      @Value("${aeris.cxr-worker.recover-on-start:true}") boolean recoverOnStart,
+      @Value("${aeris.cxr-worker.simulation.enabled:false}") boolean simulationEnabled) {
     this.db = db;
     this.store = store;
     this.tx = new TransactionTemplate(txManager);
     this.worker = worker;
     this.enabled = enabled;
+    this.simulationEnabled = simulationEnabled;
     this.backoffMs = backoffMs;
     this.timeoutSeconds = timeoutSeconds;
     this.recoverOnStart = recoverOnStart;
@@ -103,7 +106,7 @@ public class ImagingAnalysisService {
    * that wrote the study; the job starts once it commits.
    */
   public Long enqueue(long imagingId, long actor) {
-    Map<String,Object> study = db.queryForMap("select id,encounter_id,content_type,view_position from imaging_study where id=?", imagingId);
+    Map<String,Object> study = db.queryForMap("select id,encounter_id,content_type,view_position from imaging_study where id=? for update", imagingId);
     if (notAnalysableReason((String) study.get("content_type"), (String) study.get("view_position")) != null) return null;
     List<Map<String,Object>> existing = db.queryForList(
       "select id from ai_job where feature_key=? and subject_type=? and subject_id=? and status<>'FAILED' order by id desc limit 1",
@@ -121,6 +124,76 @@ public class ImagingAnalysisService {
     audit(actor, "IMAGING_ANALYSIS_QUEUED", jobId, Map.of("imagingId", imagingId));
     submitAfterCommit(jobId);
     return jobId;
+  }
+
+  /** Create a visibly synthetic result for demo use when no real analysis exists. */
+  public Map<String,Object> simulate(long imagingId, long actor, String preset) {
+    if (!simulationEnabled) throw new org.springframework.web.server.ResponseStatusException(
+        org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE, "CXR simulation is disabled");
+    if (!Set.of("PNEUMONIA", "PNEUMOTHORAX", "CLEAR").contains(preset)) {
+      throw new org.springframework.web.server.ResponseStatusException(
+          org.springframework.http.HttpStatus.BAD_REQUEST, "Unsupported simulation preset");
+    }
+    try {
+      return tx.execute(status -> {
+        Map<String,Object> study = db.queryForMap("select id,encounter_id,content_type,view_position from imaging_study where id=? for update", imagingId);
+        if (notAnalysableReason((String) study.get("content_type"), (String) study.get("view_position")) != null) {
+          throw new org.springframework.web.server.ResponseStatusException(
+              org.springframework.http.HttpStatus.CONFLICT, "This study cannot be used for the CXR demo");
+        }
+        List<Map<String,Object>> existing = db.queryForList(
+            "select id,status from ai_job where feature_key=? and subject_type=? and subject_id=? order by id desc limit 1",
+            FEATURE, SUBJECT, imagingId);
+        if (!existing.isEmpty() && !"FAILED".equals(existing.get(0).get("status"))) {
+          throw new org.springframework.web.server.ResponseStatusException(
+              org.springframework.http.HttpStatus.CONFLICT, "An analysis already exists for this image");
+        }
+        long encounterId = ((Number) study.get("encounter_id")).longValue();
+        Long organizationId = db.queryForObject("select organization_id from app_user where id=?", Long.class, actor);
+        Long authorized = db.queryForObject("select count(*) from encounter where id=? and doctor_id=? and organization_id=?", Long.class, encounterId, actor, organizationId);
+        if (authorized == null || authorized == 0) throw new org.springframework.web.server.ResponseStatusException(
+            org.springframework.http.HttpStatus.NOT_FOUND, "Study not found");
+
+        var key = new org.springframework.jdbc.support.GeneratedKeyHolder();
+        db.update(c -> {
+          var s = c.prepareStatement("insert into ai_job(encounter_id,feature_key,subject_type,subject_id,requested_by,status,model_version,completed_at) values(?,?,?,?,?,'COMPLETED','SIMULATED-CXR-v1',UTC_TIMESTAMP(6))", java.sql.Statement.RETURN_GENERATED_KEYS);
+          s.setLong(1, encounterId); s.setString(2, FEATURE); s.setString(3, SUBJECT); s.setLong(4, imagingId); s.setLong(5, actor);
+          return s;
+        }, key);
+        long jobId = key.getKey().longValue();
+        List<Map<String,Object>> findings = syntheticFindings(preset);
+        Map<String,Object> result = new LinkedHashMap<>();
+        result.put("status", "COMPLETED"); result.put("jobId", String.valueOf(jobId));
+        result.put("modelVersion", "SIMULATED-CXR-v1"); result.put("preprocessingVersion", "synthetic-fixture-v1");
+        result.put("findings", findings); result.put("qualityFlags", List.of()); result.put("heatmapRefs", List.of());
+        result.put("simulated", true); result.put("simulationPreset", preset);
+        Map<String,Object> refs = Map.of("imaging_study_id", imagingId, "simulated", true, "simulationPreset", preset);
+        db.update("insert into ai_result(job_id,source_refs,result_json) values(?,?,?)", jobId, Json.write(refs), Json.write(result));
+        db.update("update imaging_study set status='READY' where id=?", imagingId);
+        Map<String,Object> details = Map.of("imagingId", imagingId, "jobId", jobId, "simulated", true, "preset", preset);
+        event(encounterId, actor, "IMAGING_ANALYZED", "Synthetic CXR demo result", Json.write(details));
+        audit(actor, "IMAGING_SIMULATED", jobId, details);
+        return Map.of("jobId", jobId, "status", "COMPLETED", "modelVersion", "SIMULATED-CXR-v1", "simulated", true);
+      });
+    } catch (org.springframework.dao.DuplicateKeyException e) {
+      throw new org.springframework.web.server.ResponseStatusException(
+          org.springframework.http.HttpStatus.CONFLICT, "An analysis already exists for this image");
+    }
+  }
+
+  private List<Map<String,Object>> syntheticFindings(String preset) {
+    Map<String,Double> probs = switch (preset) {
+      case "PNEUMONIA" -> Map.of("Pneumonia", .86, "Pneumothorax", .07, "Atelectasis", .22, "Consolidation", .71, "Edema", .11);
+      case "PNEUMOTHORAX" -> Map.of("Pneumonia", .09, "Pneumothorax", .88, "Atelectasis", .18, "Consolidation", .12, "Edema", .08);
+      default -> Map.of("Pneumonia", .08, "Pneumothorax", .06, "Atelectasis", .11, "Consolidation", .07, "Edema", .09);
+    };
+    List<Map<String,Object>> out = new ArrayList<>();
+    for (String name : CxrResult.TARGETS) {
+      double p = probs.get(name), threshold = .5;
+      out.add(Map.of("name", name, "probability", p, "score", p, "threshold", threshold,
+          "label", p >= threshold ? "positive" : "negative", "calibrated", false, "simulated", true));
+    }
+    return out;
   }
 
   public Map<String,Object> latestJob(long imagingId) {
@@ -342,9 +415,14 @@ public class ImagingAnalysisService {
       for (Object o : fs) if (o instanceof Map<?,?> f && "positive".equals(f.get("label")) && CxrResult.TARGETS.contains(String.valueOf(f.get("name")))) flagged.add(String.valueOf(f.get("name")));
     }
     v.put("flagged", flagged);
-    v.put("summaryText", CxrResult.sentence(String.valueOf(row.get("status")), flagged, String.valueOf(row.get("error_code"))));
+    boolean simulated = result != null && Boolean.TRUE.equals(result.get("simulated"));
+    v.put("summaryText", simulated
+        ? "Synthetic example flags: " + (flagged.isEmpty() ? "none" : String.join(", ", flagged)) + ". Not an image interpretation."
+        : CxrResult.sentence(String.valueOf(row.get("status")), flagged, String.valueOf(row.get("error_code"))));
     if (full && result != null) {
       v.put("findings", result.getOrDefault("findings", List.of()));
+      v.put("simulated", simulated);
+      if (simulated) v.put("simulationNotice", "SIMULATED DEMO DATA — not an image interpretation");
       v.put("qualityFlags", result.getOrDefault("qualityFlags", List.of()));
       v.put("preprocessingVersion", result.get("preprocessingVersion"));
       v.put("inputSha256", result.get("inputHash"));

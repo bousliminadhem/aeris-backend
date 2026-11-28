@@ -14,6 +14,8 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
 import static ai.aeris.api.common.ApiErrors.*;
 
 /**
@@ -51,6 +53,18 @@ public class ImagingAnalysisController {
     Long job = analysis.enqueue(imagingId, doctor);
     care.audit(doctor, "IMAGING_ANALYSIS_RERUN", "imaging_study", imagingId);
     return Map.of("jobId", job, "status", "QUEUED");
+  }
+
+  public record SimulationInput(@NotBlank String preset) {}
+
+  @Operation(summary = "Create synthetic CXR demo findings", description = "Demo only. Writes an explicitly simulated result for an uploaded frontal image; never reads or interprets the image.")
+  @PostMapping("/doctor/me/encounters/{id}/imaging/{imagingId}/simulation") @Transactional
+  Map<String,Object> simulate(@PathVariable long id, @PathVariable long imagingId,
+      @Valid @RequestBody SimulationInput input, Authentication auth) {
+    long doctor = care.actor(auth);
+    care.assignedEncounter(id, doctor);
+    care.one("select id from imaging_study where id=? and encounter_id=?", imagingId, id);
+    return analysis.simulate(imagingId, doctor, input.preset().trim().toUpperCase(java.util.Locale.ROOT));
   }
 
   @Operation(summary = "Chest X-ray model status", description = "Whether the CXR worker is ready, its model version and the number of pending jobs.")
